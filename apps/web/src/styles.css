@@ -6,33 +6,33 @@
  * (bg-ink-900, text-accent, font-display, rounded-panel, ease-soft…).
  */
 @theme {
-  --font-display: "Fraunces", "Iowan Old Style", Georgia, serif;
+  --font-display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
 
-  /* Warm near-black neutrals. */
-  --color-ink-950: #0c0b0a;
-  --color-ink-900: #12110f;
-  --color-ink-850: #181614;
-  --color-ink-800: #1f1d1a;
-  --color-ink-750: #262320;
-  --color-ink-700: #2f2c28;
-  --color-ink-600: #423e38;
-  --color-ink-500: #615c54;
-  --color-ink-400: #8e887e;
-  --color-ink-300: #b6afa4;
-  --color-ink-200: #d9d3c9;
-  --color-ink-100: #eee9e1;
-  --color-ink-50: #f8f5f0;
+  /* Neutral night: near-black stage, cool greys. */
+  --color-ink-950: #070708;
+  --color-ink-900: #0d0d0f;
+  --color-ink-850: #121214;
+  --color-ink-800: #1a1a1d;
+  --color-ink-750: #212125;
+  --color-ink-700: #2a2a2e;
+  --color-ink-600: #3a3b40;
+  --color-ink-500: #5f6066;
+  --color-ink-400: #93949a;
+  --color-ink-300: #b0b1b7;
+  --color-ink-200: #c8c9ce;
+  --color-ink-100: #e1e2e5;
+  --color-ink-50: #f1f1f2;
 
-  /* One warm accent: saffron. */
-  --color-accent: #f0a255;
-  --color-accent-bright: #f6b878;
-  --color-accent-deep: #c97a32;
-  --color-accent-ink: #1d1206;
+  /* Monochrome: white is the accent. */
+  --color-accent: #f1f1f2;
+  --color-accent-bright: #ffffff;
+  --color-accent-deep: #c8c9ce;
+  --color-accent-ink: #0b0b0c;
 
-  --color-success: #8cc9a4;
-  --color-danger: #ee8a78;
+  --color-success: #5ad49a;
+  --color-danger: #ff8a65;
   --color-warning: #e9c46a;
 
   --radius-control: 0.625rem;
@@ -41,6 +41,7 @@
   --ease-soft: cubic-bezier(0.22, 0.8, 0.24, 1);
 
   --animate-fade-in: fade-in 260ms var(--ease-soft) both;
+  --animate-page-in: fade-in 700ms var(--ease-soft) both;
   --animate-rise-in: rise-in 300ms var(--ease-soft) both;
   /* Grows out of the tutor bubble. "backwards" drops the clip at the end so the shadow shows. */
   --animate-expand-from-pill: expand-from-pill 420ms var(--ease-soft) backwards;
@@ -96,8 +97,33 @@ body {
 }
 
 ::selection {
-  background: color-mix(in srgb, var(--color-accent) 35%, transparent);
+  background: rgba(255, 255, 255, 0.22);
   color: var(--color-ink-50);
+}
+
+/* Loading flight: the boarding pass rises in, then the level stamp lands. */
+@keyframes ticket-in {
+  from { transform: perspective(900px) translateY(80px) scale(0.48) rotateX(16deg); opacity: 0; }
+  12% { opacity: 1; }
+  to { transform: perspective(900px) translateY(0) scale(1) rotateX(0deg); opacity: 1; }
+}
+@keyframes stamp-in {
+  0% { transform: scale(2.6) rotate(-12deg); opacity: 0; }
+  70% { transform: scale(0.92) rotate(-12deg); opacity: 1; }
+  100% { transform: scale(1) rotate(-12deg); opacity: 1; }
+}
+
+/* Home: background words (FloatingWords). Script-specific fallbacks so every language renders. */
+.floating-word {
+  position: absolute;
+  opacity: 0;
+  white-space: nowrap;
+  will-change: transform, opacity;
+  font-family: var(--font-display), "Noto Sans", "Segoe UI", "Hiragino Sans", "Yu Gothic UI", "Microsoft YaHei", "Malgun Gothic", "Nirmala UI", "Leelawadee UI", sans-serif;
+  font-weight: 500;
+  color: var(--color-ink-50);
+  letter-spacing: -0.005em;
+  line-height: 1.1;
 }
 
 :focus-visible {

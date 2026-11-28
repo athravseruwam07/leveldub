@@ -478,12 +478,12 @@ export function AnswerBody({ answer, targetLang, sourceLang, pronunciationPlayin
 
   return (
     <div className="flex flex-col gap-4">
-      {showTitle && <h3 className="font-display text-[19px] leading-snug font-normal text-ink-50">{answer.title}</h3>}
+      {showTitle && <h3 className="font-display text-[19px] leading-snug font-semibold tracking-[-0.01em] text-ink-50">{answer.title}</h3>}
 
       {line && (
         <figure className="relative rounded-xl bg-white/[0.035] py-3 pr-4 pl-4 ring-1 ring-white/[0.06]">
           <span aria-hidden className="absolute top-3 bottom-3 left-0 w-[3px] rounded-r-full bg-accent" />
-          <blockquote lang={targetLang} className="font-display text-[18px] leading-snug text-ink-50">
+          <blockquote lang={targetLang} className="font-display text-[18px] leading-snug font-medium tracking-[-0.01em] text-ink-50">
             {line.text}
           </blockquote>
           {line.translation && (

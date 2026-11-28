@@ -194,7 +194,7 @@ function PlayerChrome({
             visible ? "opacity-100" : "opacity-0",
           )}
         >
-          <p className="font-display text-lg text-ink-50 sm:text-2xl">{manifest.video.title}</p>
+          <p className="font-display text-lg font-semibold tracking-[-0.01em] text-ink-50 sm:text-2xl">{manifest.video.title}</p>
         </div>
       )}
 
@@ -222,7 +222,7 @@ function PlayerChrome({
       )}
       {ended && !playing && !error && (
         <div className="animate-fade-in absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-black/60 px-6 text-center sm:gap-4">
-          <p className="font-display text-lg text-ink-50 sm:text-2xl">That's the end of the video.</p>
+          <p className="font-display text-lg font-semibold tracking-[-0.01em] text-ink-50 sm:text-2xl">That's the end of the video.</p>
           {onQuiz && <p className="-mt-1 hidden text-sm text-ink-300 sm:block">See what stuck with a short quiz built from the lines you found tricky.</p>}
           <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3">
             {onQuiz && (
@@ -252,7 +252,7 @@ function PlayerChrome({
       {overlay}
       {error && (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-black/80 px-6 text-center">
-          <p className="font-display text-xl text-ink-50">Playback problem</p>
+          <p className="font-display text-xl font-semibold tracking-[-0.01em] text-ink-50">Playback problem</p>
           <p className="max-w-md text-sm text-ink-300">{error}</p>
         </div>
       )}

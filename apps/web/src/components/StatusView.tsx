@@ -24,7 +24,7 @@ export function StatusView({ icon, title, children, actions, tone = "neutral", c
           {icon}
         </div>
       )}
-      <h1 className="font-display text-2xl font-medium text-ink-50 sm:text-[1.75rem]">{title}</h1>
+      <h1 className="font-display text-2xl font-semibold tracking-[-0.02em] text-ink-50 sm:text-[1.75rem]">{title}</h1>
       {children && <div className="mt-2.5 text-[15px] leading-relaxed text-ink-300">{children}</div>}
       {actions && <div className="mt-7 flex flex-wrap items-center justify-center gap-3">{actions}</div>}
     </div>

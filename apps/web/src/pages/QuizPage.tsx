@@ -85,7 +85,7 @@ function BuildingView({ creating }: { creating: boolean }) {
   return (
     <div className="animate-fade-in flex flex-col items-center px-6 py-24 text-center" role="status" aria-live="polite">
       <LoaderCircle className="animate-spin-slow mb-6 size-8 text-accent" strokeWidth={1.75} aria-hidden />
-      <h1 className="font-display text-2xl font-medium text-ink-50 sm:text-[1.75rem]">
+      <h1 className="font-display text-2xl font-semibold tracking-[-0.02em] text-ink-50 sm:text-[1.75rem]">
         {creating ? "Building your quiz from the lines you found tricky…" : "Loading your quiz…"}
       </h1>
       {creating && <p className="mt-3 max-w-sm text-[15px] leading-relaxed text-ink-400">This usually takes a few seconds.</p>}
@@ -196,7 +196,7 @@ function QuizRunner({ quiz }: { quiz: Quiz }) {
 
       <form onSubmit={onSubmit} className="mt-8" key={question.id}>
         <p className="text-[11px] font-semibold tracking-wider text-accent uppercase">{KIND_LABEL[question.kind]}</p>
-        <h1 ref={headingRef} tabIndex={-1} className="no-focus-outline mt-2 font-display text-2xl leading-snug font-normal text-ink-50 sm:text-[1.75rem]">
+        <h1 ref={headingRef} tabIndex={-1} className="no-focus-outline mt-2 font-display text-2xl leading-snug font-semibold tracking-[-0.02em] text-ink-50 sm:text-[1.75rem]">
           {question.prompt}
         </h1>
         <QuestionBody question={question} language={language} answer={answer} onAnswer={(a) => setAnswers((prev) => ({ ...prev, [question.id]: a }))} />
@@ -396,7 +396,7 @@ function QuizResults({ quiz, result, manifest }: { quiz: Quiz; result: QuizResul
     <div className="animate-rise-in pt-6 sm:pt-10">
       <BackToVideo trackId={quiz.trackId} />
       <div className="mt-8 flex items-end gap-4">
-        <h1 ref={headingRef} tabIndex={-1} className="no-focus-outline font-display text-5xl leading-none font-normal text-ink-50 sm:text-6xl">
+        <h1 ref={headingRef} tabIndex={-1} className="no-focus-outline font-display text-5xl leading-none font-bold tracking-[-0.02em] text-ink-50 sm:text-6xl">
           <span className="tabular">{result.score}</span>
           <span className="text-ink-500"> / {result.total}</span>
         </h1>

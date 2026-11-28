@@ -310,7 +310,7 @@ function WatchView({ manifest: initialManifest }: { manifest: PlaybackManifest }
 
   return (
     <PushToTalkContext.Provider value={pushToTalk}>
-    <div className="min-h-dvh">
+    <div className="animate-page-in min-h-dvh">
       <header className="mx-auto flex h-[var(--header-h)] w-full max-w-[100rem] items-center gap-3 px-4 sm:gap-4 sm:px-6">
         <Link
           to="/"
@@ -323,7 +323,7 @@ function WatchView({ manifest: initialManifest }: { manifest: PlaybackManifest }
           <Brand compact />
         </div>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-3">
-          <h1 className="truncate font-display text-base leading-tight font-normal text-ink-50 sm:text-xl">{video.title}</h1>
+          <h1 className="truncate font-display text-base leading-tight font-semibold tracking-[-0.01em] text-ink-50 sm:text-xl">{video.title}</h1>
           <LevelMenu
             language={track.language}
             level={track.level}
@@ -443,7 +443,7 @@ function ShortcutHints() {
 
 function WatchShell({ children }: { children: ReactNode }) {
   return (
-    <div className="min-h-dvh">
+    <div className="animate-page-in min-h-dvh">
       <header className="mx-auto flex h-[var(--header-h)] w-full max-w-6xl items-center px-4 sm:px-6">
         <Brand />
       </header>

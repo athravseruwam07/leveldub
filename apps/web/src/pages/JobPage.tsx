@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { Check, Film, LoaderCircle, RefreshCw, SearchX, X } from "lucide-react";
 import { STAGES, VISIBLE_STAGES, stageLabel, type Job, type JobStage, type LanguageCode, type VideoSummary } from "@leveldub/shared";
@@ -15,6 +15,21 @@ import { trackLabel } from "../lib/language";
 
 const SUCCESS_PAUSE_MS = 900;
 
+// The loading flight (three.js) only downloads when a job page needs it.
+const FlightLoader = lazy(() => import("../components/loading/FlightLoader").then((m) => ({ default: m.FlightLoader })));
+
+/** The flight needs WebGL and motion; without either, the step-by-step view is shown. */
+function canShowFlight(): boolean {
+  if (typeof window === "undefined") return false;
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return false;
+  try {
+    const canvas = document.createElement("canvas");
+    return !!(canvas.getContext("webgl2") ?? canvas.getContext("webgl"));
+  } catch {
+    return false;
+  }
+}
+
 export function JobPage() {
   const { jobId = "" } = useParams();
   const navigate = useNavigate();
@@ -26,6 +41,9 @@ export function JobPage() {
   const [retryError, setRetryError] = useState<string | null>(null);
   const [video, setVideo] = useState<VideoSummary | null>(null);
   const fetchedVideoId = useRef<string | null>(null);
+  const [flightAvailable, setFlightAvailable] = useState(canShowFlight);
+  // The flight plays for every job that hasn't failed; a dub that already exists simply lands sooner.
+  const flying = !!job && flightAvailable && job.status !== "failed";
 
   // Live updates (SSE, falling back to polling).
   useEffect(() => {
@@ -65,13 +83,14 @@ export function JobPage() {
     };
   }, [videoId, stage]);
 
-  // Hand off to the player once the dub is ready.
+  // Hand off to the player once the dub is ready. The flight lands first and
+  // offers "Start watching"; the plain view goes straight on.
   const succeededTrack = job?.status === "succeeded" ? job.trackId : null;
   useEffect(() => {
-    if (!succeededTrack) return;
+    if (!succeededTrack || flying) return;
     const timer = setTimeout(() => navigate(`/watch/${succeededTrack}`, { replace: true }), SUCCESS_PAUSE_MS);
     return () => clearTimeout(timer);
-  }, [succeededTrack, navigate]);
+  }, [succeededTrack, flying, navigate]);
 
   const retry = async () => {
     if (!job) return;
@@ -126,6 +145,20 @@ export function JobPage() {
     );
   }
 
+  if (flying) {
+    return (
+      <Suspense fallback={<div className="fixed inset-0 bg-black" aria-busy="true" />}>
+        <FlightLoader
+          job={job}
+          video={video}
+          reconnecting={feed === "reconnecting"}
+          onWatch={() => job.trackId && navigate(`/watch/${job.trackId}`, { replace: true })}
+          onUnavailable={() => setFlightAvailable(false)}
+        />
+      </Suspense>
+    );
+  }
+
   const failed = job.status === "failed";
   const succeeded = job.status === "succeeded";
   const title = video?.video.title || "Your video";
@@ -146,16 +179,16 @@ export function JobPage() {
             )}
           </div>
           <div className="min-w-0">
-            <p className="mb-1.5 text-xs font-semibold tracking-[0.14em] text-accent uppercase">
+            <p className="mb-1.5 font-mono text-[11px] tracking-[0.06em] text-ink-400 uppercase">
               {trackLabel(job.targetLanguage, job.level)}
             </p>
-            <h1 className="font-display text-[1.65rem] leading-tight font-normal text-ink-50 sm:text-3xl">{title}</h1>
+            <h1 className="font-display text-[1.65rem] leading-tight font-bold tracking-[-0.02em] text-balance text-ink-50 sm:text-3xl">{title}</h1>
             {duration > 0 && <p className="tabular mt-1 text-sm text-ink-400">{formatTime(duration)}</p>}
           </div>
         </div>
 
         <section
-          className="animate-rise-in mt-8 rounded-[1.5rem] bg-ink-900 p-5 ring-1 ring-white/[0.06] [animation-delay:60ms] sm:p-7"
+          className="animate-rise-in mt-8 rounded-[1.5rem] bg-white/[0.03] p-5 ring-1 ring-white/10 [animation-delay:60ms] sm:p-7"
           aria-labelledby="progress-heading"
         >
           <div className="mb-3 flex items-baseline justify-between gap-4">
