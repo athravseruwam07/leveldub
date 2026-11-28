@@ -1,5 +1,5 @@
 import { memo, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { AudioLines, Maximize, Minimize, Pause, Play, RotateCcw, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from "lucide-react";
+import { AudioLines, Maximize, Mic, Minimize, Pause, Play, RotateCcw, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from "lucide-react";
 import { PLAYBACK_RATES } from "@leveldub/shared";
 import { ControlButton } from "./ControlButton";
 import { usePlayer, usePlayerState } from "./context";
@@ -20,6 +20,7 @@ import {
 import type { PlayerLine, TimelineIndex } from "./timeline";
 import { cx } from "../lib/cx";
 import { formatTime } from "../lib/format";
+import { PUSH_TO_TALK_LABEL, usePushToTalkContext } from "../tutor/pushToTalk";
 
 export interface LanguageLabels {
   /** "es" */
@@ -56,6 +57,7 @@ export const Controls = memo(function Controls({ lines, labels, onMenuOpenChange
         </div>
         <div className="flex items-center gap-0.5 sm:gap-1">
           <AudioModeSwitch labels={labels} />
+          <AskButton />
           <SubtitleToggles labels={labels} />
           <SpeedMenu onOpenChange={onMenuOpenChange} />
           <FullscreenButton />
@@ -319,6 +321,44 @@ function SpeedMenu({ onOpenChange }: { onOpenChange: (open: boolean) => void }) 
         </div>
       )}
     </div>
+  );
+}
+
+/** Press and hold to ask the tutor; the same as holding the push-to-talk key. */
+function AskButton() {
+  const ptt = usePushToTalkContext();
+  if (!ptt?.supported) return null;
+  const active = ptt.state === "starting" || ptt.state === "listening";
+  return (
+    <ControlButton
+      label={active ? "Listening. Let go to ask" : "Hold to ask the tutor"}
+      shortcut={`Hold ${PUSH_TO_TALK_LABEL}`}
+      aria-pressed={active}
+      disabled={ptt.state === "sending"}
+      onPointerDown={(event) => {
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        ptt.start();
+      }}
+      onPointerUp={ptt.stop}
+      onPointerCancel={ptt.cancel}
+      onContextMenu={(event) => event.preventDefault()}
+      onKeyDown={(event) => {
+        if ((event.key === " " || event.key === "Enter") && !event.repeat) {
+          event.preventDefault();
+          ptt.start();
+        }
+      }}
+      onKeyUp={(event) => {
+        if (event.key === " " || event.key === "Enter") {
+          event.preventDefault();
+          ptt.stop();
+        }
+      }}
+      className={cx("touch-none select-none", active && "bg-accent text-accent-ink hover:bg-accent hover:text-accent-ink")}
+    >
+      <Mic className="size-[18px]" strokeWidth={2} aria-hidden />
+    </ControlButton>
   );
 }
 

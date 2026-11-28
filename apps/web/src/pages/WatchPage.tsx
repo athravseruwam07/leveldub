@@ -26,6 +26,7 @@ import { readPref, writePref } from "../lib/storage";
 import { AnswerCard } from "../tutor/AnswerCard";
 import { TutorPanel } from "../tutor/TutorPanel";
 import { useTutor } from "../tutor/useTutor";
+import { PushToTalkContext, usePushToTalk } from "../tutor/pushToTalk";
 import { SidePanel } from "../watch/SidePanel";
 import { TranscriptPanel } from "../watch/TranscriptPanel";
 
@@ -205,6 +206,12 @@ function WatchView({ manifest: initialManifest }: { manifest: PlaybackManifest }
 
   const refreshInsights = useRef<() => void>(() => undefined);
   const tutor = useTutor(controller, sessionId, () => refreshInsights.current());
+  // Hold T (or the mic in the player bar) to ask the tutor about this moment.
+  const pushToTalk = usePushToTalk(!!controller, {
+    onStart: tutor.listen,
+    onRecorded: tutor.askAudio,
+    onAbort: tutor.stopListening,
+  });
   const recommendation = useRecommendation(sessionId, track.level, (rec) =>
     trackerRef.current?.track("recommendation_shown", { level: rec.level, direction: rec.direction, reason: rec.reason, from: contextRef.current.level }),
   );
@@ -275,7 +282,7 @@ function WatchView({ manifest: initialManifest }: { manifest: PlaybackManifest }
   const card =
     tutor.card && controller ? (
       <AnswerCard
-        key={tutor.card.question}
+        key={tutor.card.thread}
         card={tutor.card}
         controller={controller}
         onClose={tutor.close}
@@ -295,6 +302,7 @@ function WatchView({ manifest: initialManifest }: { manifest: PlaybackManifest }
   }, [video.title]);
 
   return (
+    <PushToTalkContext.Provider value={pushToTalk}>
     <div className="min-h-dvh">
       <header className="mx-auto flex h-[var(--header-h)] w-full max-w-[100rem] items-center gap-3 px-4 sm:gap-4 sm:px-6">
         <Link
@@ -394,10 +402,12 @@ function WatchView({ manifest: initialManifest }: { manifest: PlaybackManifest }
         </div>
       </main>
     </div>
+    </PushToTalkContext.Provider>
   );
 }
 
 const HINTS: Array<[string, string]> = [
+  ["Hold T", "Ask"],
   ["Space", "Play"],
   ["← →", "5 s"],
   ["⇧ ← →", "Line"],

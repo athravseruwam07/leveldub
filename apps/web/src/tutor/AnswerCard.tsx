@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Pause, Play, RotateCcw, Volume2, X } from "lucide-react";
+import { Mic, Pause, Play, RotateCcw, Volume2, X } from "lucide-react";
 import type { TutorAnswer } from "@leveldub/shared";
 import { usePlayerState } from "../player/context";
 import type { PlayerController } from "../player/PlayerController";
 import { selectPlaying } from "../player/selectors";
 import { cx } from "../lib/cx";
 import type { TutorCard } from "./useTutor";
+import { PUSH_TO_TALK_LABEL, usePushToTalkContext } from "./pushToTalk";
 
 interface AnswerCardProps {
   card: TutorCard;
@@ -45,14 +46,14 @@ export function AnswerCard({ card, controller, onClose, onResume, variant, targe
   // Escape dismisses the card (unless typing, or an open menu handles it).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.key !== "Escape" || event.defaultPrevented || card.phase === "listening") return;
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, textarea, [contenteditable], [data-keyboard-local]")) return;
       onClose();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  }, [onClose, card.phase]);
 
   const answer = card.phase === "answer" ? card.answer : null;
   const audio = useAnswerAudio(answer, controller, playing);
@@ -65,7 +66,12 @@ export function AnswerCard({ card, controller, onClose, onResume, variant, targe
       : null;
   const remaining = useCountdown(countdownSec, onResume);
 
-  const voice = card.phase !== "failed" && (card.phase === "thinking" ? card.source : card.answer.source) === "voiceos";
+  const ptt = usePushToTalkContext();
+  const voice =
+    (card.phase === "thinking" && card.source === "voiceos") || (card.phase === "answer" && card.answer.source === "voiceos");
+  const question = card.phase === "listening" ? "" : card.question;
+  const status =
+    card.phase === "listening" ? "Listening…" : card.phase === "thinking" && !question ? "Got it. Transcribing…" : null;
 
   return (
     <section
@@ -87,10 +93,10 @@ export function AnswerCard({ card, controller, onClose, onResume, variant, targe
         <span className="mt-0.5 shrink-0 rounded-full bg-white/[0.07] px-2 py-0.5 text-[10px] font-bold tracking-wider text-ink-300 uppercase">
           {voice ? "VoiceOS" : "Tutor"}
         </span>
-        <p className="line-clamp-2 min-w-0 flex-1 text-[13px] leading-snug text-ink-400">“{card.question}”</p>
+        <p className="line-clamp-2 min-w-0 flex-1 text-[13px] leading-snug text-ink-400">{status ?? (question ? `“${question}”` : "")}</p>
         <button
           type="button"
-          onClick={onClose}
+          onClick={card.phase === "listening" ? () => ptt?.cancel() : onClose}
           className="-mt-1 -mr-1.5 inline-flex size-7 shrink-0 items-center justify-center rounded-full text-ink-400 transition-colors duration-200 hover:bg-white/5 hover:text-ink-50"
           aria-label="Close answer"
         >
@@ -99,6 +105,7 @@ export function AnswerCard({ card, controller, onClose, onResume, variant, targe
       </header>
 
       <div className="scroll-quiet min-h-0 flex-1 overflow-y-auto px-4 pb-1">
+        {card.phase === "listening" && <ListeningBody level={ptt?.level ?? null} />}
         {card.phase === "thinking" && <ThinkingBody />}
         {card.phase === "failed" && <p className="pb-2 text-sm leading-relaxed text-danger">{card.message}</p>}
         {card.phase === "answer" && (
@@ -118,6 +125,12 @@ export function AnswerCard({ card, controller, onClose, onResume, variant, targe
 
       <footer className="flex items-center gap-2 border-t border-white/[0.06] px-4 py-2.5">
         <div className="min-w-0 flex-1 text-xs text-ink-400">
+          {card.phase === "listening" && (
+            <span>
+              Let go of <kbd className="rounded bg-white/10 px-1 font-sans text-[10px] font-semibold text-ink-200">{PUSH_TO_TALK_LABEL}</kbd> to ask ·{" "}
+              <kbd className="rounded bg-white/10 px-1 font-sans text-[10px] font-semibold text-ink-200">Esc</kbd> to cancel
+            </span>
+          )}
           {card.phase === "answer" && audio.current === "speech" && (
             <span className="inline-flex items-center gap-1.5">
               <Volume2 className="size-3.5" strokeWidth={2} aria-hidden />
@@ -131,14 +144,16 @@ export function AnswerCard({ card, controller, onClose, onResume, variant, targe
             </span>
           )}
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded-full px-3 py-1.5 text-[13px] font-semibold text-ink-300 transition-colors duration-200 hover:bg-white/5 hover:text-ink-50"
-        >
-          Close
-        </button>
-        {card.phase !== "thinking" && (
+        {card.phase !== "listening" && (
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-full px-3 py-1.5 text-[13px] font-semibold text-ink-300 transition-colors duration-200 hover:bg-white/5 hover:text-ink-50"
+          >
+            Close
+          </button>
+        )}
+        {card.phase !== "thinking" && card.phase !== "listening" && (
           <button
             type="button"
             onClick={onResume}
@@ -150,6 +165,45 @@ export function AnswerCard({ card, controller, onClose, onResume, variant, targe
         )}
       </footer>
     </section>
+  );
+}
+
+/** Mic level bars while push-to-talk is recording. */
+function ListeningBody({ level }: { level: { current: number } | null }) {
+  const bars = useRef<(HTMLSpanElement | null)[]>([]);
+  useEffect(() => {
+    let frame = 0;
+    const weights = [0.55, 0.85, 1, 0.8, 0.6];
+    const tick = () => {
+      const l = level?.current ?? 0;
+      bars.current.forEach((bar, i) => {
+        if (bar) bar.style.transform = `scaleY(${Math.max(0.12, Math.min(1, l * weights[i]! * 1.6))})`;
+      });
+      frame = requestAnimationFrame(tick);
+    };
+    tick();
+    return () => cancelAnimationFrame(frame);
+  }, [level]);
+  return (
+    <div className="flex items-center gap-3 pt-1 pb-3" role="status">
+      <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-accent text-accent-ink">
+        <Mic className="size-[18px]" strokeWidth={2} aria-hidden />
+      </span>
+      <div aria-hidden className="flex h-7 items-center gap-1">
+        {[0, 1, 2, 3, 4].map((i) => (
+          <span
+            key={i}
+            ref={(el) => {
+              bars.current[i] = el;
+            }}
+            className="h-full w-1 origin-center rounded-full bg-accent/80 transition-transform duration-75"
+            style={{ transform: "scaleY(0.12)" }}
+          />
+        ))}
+      </div>
+      <p className="text-sm text-ink-200">Ask about what you just heard</p>
+      <span className="sr-only">Listening. Let go to ask, or press Escape to cancel.</span>
+    </div>
   );
 }
 

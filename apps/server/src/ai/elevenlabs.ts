@@ -83,6 +83,31 @@ export async function transcribe(audioFile: string): Promise<ScribeResult> {
   });
 }
 
+/**
+ * Transcribe a short spoken question (push-to-talk). Language is detected,
+ * so learners can ask in English, Spanish or a mix. Not cached: every
+ * question is new.
+ */
+export async function transcribeClip(audio: Buffer, mimeType: string): Promise<string> {
+  const form = new FormData();
+  form.set("model_id", config.elevenlabs.sttModel);
+  form.set("tag_audio_events", "false");
+  form.set("diarize", "false");
+  const ext = mimeType.includes("mp4") ? "m4a" : mimeType.includes("ogg") ? "ogg" : "webm";
+  form.set("file", new Blob([new Uint8Array(audio)], { type: mimeType }), `question.${ext}`);
+  try {
+    const res = await fetchWithRetry(
+      `${config.elevenlabs.baseUrl}/v1/speech-to-text`,
+      { method: "POST", headers: headers(), body: form },
+      { label: "ElevenLabs STT (question)", timeoutMs: 30_000, retries: 2 },
+    );
+    const json = (await res.json()) as { text?: string };
+    return (json.text ?? "").replace(/\s+/g, " ").trim();
+  } catch (err) {
+    mapError(err, "understand the question");
+  }
+}
+
 // ── Text to speech ─────────────────────────────────────────────────────────
 
 export interface TtsRequest {

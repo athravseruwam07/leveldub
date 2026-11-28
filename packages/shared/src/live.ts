@@ -8,6 +8,8 @@
  *   GET  /live/current                    -> LiveSessionInfo | 404  (the player the user is watching now)
  *   POST /live/command                    <- LiveCommandRequest -> LiveCommandResponse
  *   POST /tutor/ask                       <- AskTutorRequest -> AskTutorResponse (pauses the player, pushes an answer card)
+ *   POST /tutor/ask-audio                 <- multipart: audio (webm/mp4 recording), sessionId, timeSec -> AskTutorResponse
+ *                                            (push-to-talk: transcribed server-side, then asked like /tutor/ask)
  *   GET  /tutor/answers/:id/audio         -> audio/mpeg spoken answer (when the answer has speechUrl)
  *   POST /sessions/:sessionId/difficulty  <- DifficultyRequest -> DifficultyChange
  *   GET  /sessions/:sessionId/insights    -> LearningInsights

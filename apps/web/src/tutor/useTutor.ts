@@ -2,29 +2,42 @@
  * Tutor state for one watch page: the answer card over the video and the
  * session's answer history.
  *
- * Questions asked in the app and through VoiceOS both arrive on the live
- * stream (`tutor_thinking` → `tutor_answer` | `tutor_failed`). An in-app
- * question also gets its answer in the HTTP response, so the same answer can
- * arrive twice: answers are de-duplicated by id, and a late "thinking"
- * frame for a question that's already answered is ignored.
+ * Push-to-talk questions (hold T) go listening → thinking → answer in one
+ * card. Questions asked through VoiceOS arrive on the live stream
+ * (`tutor_thinking` → `tutor_answer` | `tutor_failed`). An in-app question
+ * also gets its answer in the HTTP response, so the same answer can arrive
+ * twice: answers are de-duplicated by id, and a late "thinking" frame for a
+ * question that's already answered is ignored.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CommandSource, LiveCommand, TutorAnswer } from "@leveldub/shared";
 import { api, toRequestError } from "../api/client";
 import type { PlayerController } from "../player/PlayerController";
 
+interface CardBase {
+  key: string;
+  /** Stable for one question across phases, so the card doesn't remount. */
+  thread: string;
+}
+
 export type TutorCard =
-  | { key: string; phase: "thinking"; question: string; source: CommandSource; autoResume: boolean }
-  | { key: string; phase: "answer"; question: string; answer: TutorAnswer; autoResume: boolean }
-  | { key: string; phase: "failed"; question: string; message: string };
+  | (CardBase & { phase: "listening"; autoResume: boolean })
+  | (CardBase & { phase: "thinking"; question: string; source: CommandSource; autoResume: boolean })
+  | (CardBase & { phase: "answer"; question: string; answer: TutorAnswer; autoResume: boolean })
+  | (CardBase & { phase: "failed"; question: string; message: string; autoResume: boolean });
 
 export interface Tutor {
   card: TutorCard | null;
   /** Answers in this session, newest first. */
   history: TutorAnswer[];
-  /** An in-app question is waiting for its answer. */
+  /** A question is waiting for its answer. */
   asking: boolean;
-  ask: (question: string) => Promise<boolean>;
+  /** Push-to-talk started: pause and show the listening card. */
+  listen: () => void;
+  /** Push-to-talk abandoned (too short, cancelled, mic error). */
+  stopListening: (opts: { resume: boolean; message?: string }) => void;
+  /** Push-to-talk finished: send the recording. */
+  askAudio: (audio: Blob) => Promise<void>;
   /** Handles tutor_* live commands. */
   handleCommand: (command: LiveCommand) => void;
   /** Hides the card (an answer still arriving goes to the history only). */
@@ -39,6 +52,7 @@ const LATE_THINKING_MS = 20_000;
 const RECENTLY_PLAYING_MS = 4000;
 
 const normalize = (q: string) => q.trim().toLowerCase();
+const isVoiceThread = (card: TutorCard | null) => !!card && card.thread.startsWith("voice:");
 
 export function useTutor(controller: PlayerController | null, sessionId: string | null, onAnswered?: () => void): Tutor {
   const [card, setCardState] = useState<TutorCard | null>(null);
@@ -56,7 +70,7 @@ export function useTutor(controller: PlayerController | null, sessionId: string 
   /** Questions whose card the viewer closed before the answer arrived. */
   const suppressed = useRef(new Set<string>());
   const lastPlayingAt = useRef(0);
-  const localCounter = useRef(0);
+  const voiceCounter = useRef(0);
   const onAnsweredRef = useRef(onAnswered);
   onAnsweredRef.current = onAnswered;
 
@@ -84,12 +98,16 @@ export function useTutor(controller: PlayerController | null, sessionId: string 
       if (answered !== undefined && Date.now() - answered < LATE_THINKING_MS) return;
       suppressed.current.delete(q);
       const current = cardRef.current;
-      // The in-app card is already up for this question: keep it.
+      // A spoken question waiting for its transcript: fill it in, same card.
+      if (current?.phase === "thinking" && isVoiceThread(current) && !current.question) {
+        setCard({ ...current, question });
+        return;
+      }
       if (current?.phase === "thinking" && normalize(current.question) === q) return;
       const autoResume = wasWatching();
       // The server pauses the player itself; pause here too in case that frame was missed.
       controller?.dispatch({ type: "pause" }, { source });
-      setCard({ key, phase: "thinking", question, source, autoResume });
+      setCard({ key, thread: q, phase: "thinking", question, source, autoResume });
     },
     [controller, wasWatching, setCard],
   );
@@ -104,20 +122,41 @@ export function useTutor(controller: PlayerController | null, sessionId: string 
       onAnsweredRef.current?.();
       if (suppressed.current.has(q)) return;
       const current = cardRef.current;
+      const continues =
+        current?.phase === "thinking" && (normalize(current.question) === q || (isVoiceThread(current) && !current.question));
       const autoResume = current?.phase === "thinking" ? current.autoResume : wasWatching();
-      setCard({ key: `answer:${answer.id}`, phase: "answer", question: answer.question, answer, autoResume });
+      setCard({
+        key: `answer:${answer.id}`,
+        thread: continues ? current.thread : q,
+        phase: "answer",
+        question: answer.question,
+        answer,
+        autoResume,
+      });
     },
     [wasWatching, setCard],
   );
 
-  const showFailed = useCallback((key: string, question: string, message: string) => {
-    const q = normalize(question);
-    if (suppressed.current.has(q)) return;
-    // An answer for this question already arrived (e.g. through the other channel).
-    const answered = answeredAt.current.get(q);
-    if (answered !== undefined && Date.now() - answered < LATE_THINKING_MS) return;
-    setCard({ key, phase: "failed", question, message });
-  }, [setCard]);
+  const showFailed = useCallback(
+    (key: string, question: string, message: string) => {
+      const q = normalize(question);
+      if (q && suppressed.current.has(q)) return;
+      // An answer for this question already arrived (e.g. through the other channel).
+      const answered = answeredAt.current.get(q);
+      if (q && answered !== undefined && Date.now() - answered < LATE_THINKING_MS) return;
+      const current = cardRef.current;
+      const continues = current && current.phase === "thinking" && (normalize(current.question) === q || isVoiceThread(current));
+      setCard({
+        key,
+        thread: continues ? current.thread : q || key,
+        phase: "failed",
+        question: question || (current?.phase === "thinking" ? current.question : ""),
+        message,
+        autoResume: continues ? current.autoResume : false,
+      });
+    },
+    [setCard],
+  );
 
   const handleCommand = useCallback(
     (command: LiveCommand) => {
@@ -128,39 +167,63 @@ export function useTutor(controller: PlayerController | null, sessionId: string 
     [showThinking, showAnswer, showFailed],
   );
 
-  const ask = useCallback(
-    async (raw: string): Promise<boolean> => {
-      const question = raw.trim();
-      if (!question || !controller) return false;
-      localCounter.current += 1;
-      const key = `local:${localCounter.current}`;
-      // Allow asking the same thing again later.
-      answeredAt.current.delete(normalize(question));
-      showThinking(key, question, "app");
+  const listen = useCallback(() => {
+    if (!controller) return;
+    const current = cardRef.current;
+    if (current?.phase === "listening") return;
+    // Keep the original intent if this follows another answer that paused the video.
+    const autoResume = wasWatching() || (current !== null && "autoResume" in current && current.autoResume);
+    controller.dispatch({ type: "pause" }, { source: "app" });
+    voiceCounter.current += 1;
+    const thread = `voice:${voiceCounter.current}`;
+    setCard({ key: thread, thread, phase: "listening", autoResume });
+  }, [controller, wasWatching, setCard]);
+
+  const stopListening = useCallback(
+    ({ resume, message }: { resume: boolean; message?: string }) => {
+      const current = cardRef.current;
+      if (current?.phase !== "listening") return;
+      if (message) {
+        setCard({ key: `${current.thread}:failed`, thread: current.thread, phase: "failed", question: "", message, autoResume: current.autoResume });
+        return;
+      }
+      setCard(null);
+      if (resume && current.autoResume) controller?.dispatch({ type: "play" }, { source: "app" });
+    },
+    [controller, setCard],
+  );
+
+  const askAudio = useCallback(
+    async (audio: Blob) => {
+      if (!controller) return;
+      const current = cardRef.current;
+      const thread = current?.phase === "listening" ? current.thread : `voice:${++voiceCounter.current}`;
+      const autoResume = current?.phase === "listening" ? current.autoResume : false;
+      setCard({ key: `${thread}:thinking`, thread, phase: "thinking", question: "", source: "app", autoResume });
       setAsking(true);
       try {
-        const response = await api.askTutor({
-          question,
-          ...(sessionId ? { sessionId } : {}),
+        const response = await api.askTutorAudio(audio, {
+          sessionId,
           timeSec: Math.round(controller.getState().currentTime * 100) / 100,
-          source: "app",
         });
         showAnswer(response.answer);
-        return true;
       } catch (raw) {
         const error = toRequestError(raw);
-        showFailed(`failed:${key}`, question, error.notFound ? "The tutor isn't available on this server yet." : error.message);
-        return false;
+        const latest = cardRef.current;
+        // Only report if this question's card is still the one showing.
+        if (latest?.thread === thread && latest.phase !== "answer") {
+          showFailed(`${thread}:failed`, latest.phase === "thinking" ? latest.question : "", error.notFound ? "The tutor isn't available on this server yet." : error.message);
+        }
       } finally {
         setAsking(false);
       }
     },
-    [controller, sessionId, showThinking, showAnswer, showFailed],
+    [controller, sessionId, showAnswer, showFailed, setCard],
   );
 
   const close = useCallback(() => {
     const current = cardRef.current;
-    if (current?.phase === "thinking") suppressed.current.add(normalize(current.question));
+    if (current?.phase === "thinking" && current.question) suppressed.current.add(normalize(current.question));
     setCard(null);
   }, [setCard]);
 
@@ -169,5 +232,5 @@ export function useTutor(controller: PlayerController | null, sessionId: string 
     controller?.dispatch({ type: "play" }, { source: "app" });
   }, [controller, setCard]);
 
-  return { card, history, asking, ask, handleCommand, close, resume };
+  return { card, history, asking, listen, stopListening, askAudio, handleCommand, close, resume };
 }

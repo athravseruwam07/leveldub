@@ -16,6 +16,7 @@ import { insightsFor } from "../services/insights.js";
 import { liveHub } from "../services/liveHub.js";
 import { createQuiz, getQuiz, submitQuiz } from "../services/quiz.js";
 import { askTutor, tutorAudio, tutorHistory } from "../services/tutor.js";
+import { transcribeClip } from "../ai/elevenlabs.js";
 
 const snapshotSchema = z.object({
   currentTime: z.number(),
@@ -124,6 +125,30 @@ export async function registerLiveRoutes(app: FastifyInstance) {
       req.body,
     );
     return askTutor(body);
+  });
+
+  /** Push-to-talk: a recorded spoken question (multipart: audio, sessionId, timeSec). */
+  app.post("/api/tutor/ask-audio", async (req) => {
+    if (!req.isMultipart()) throw new AppError("INVALID_REQUEST", "Send the question as multipart/form-data.");
+    const fields: Record<string, string> = {};
+    let audio: { data: Buffer; mime: string } | null = null;
+    for await (const part of req.parts({ limits: { fileSize: 10 * 1024 * 1024 } })) {
+      if (part.type === "field") fields[part.fieldname] = String(part.value);
+      else if (part.fieldname === "audio" && !audio) audio = { data: await part.toBuffer(), mime: part.mimetype || "audio/webm" };
+      else part.file.resume();
+    }
+    if (!audio || audio.data.length < 1000)
+      throw new AppError("NO_QUESTION", "I didn't hear anything. Hold T, ask your question, then let go.");
+    const question = await transcribeClip(audio.data, audio.mime);
+    if (question.replace(/[^\p{L}\p{N}]/gu, "").length < 2)
+      throw new AppError("NO_QUESTION", "I didn't catch a question. Hold T, ask, then let go.");
+    const timeSec = Number(fields.timeSec);
+    return askTutor({
+      question,
+      ...(fields.sessionId ? { sessionId: fields.sessionId } : {}),
+      ...(Number.isFinite(timeSec) && timeSec >= 0 ? { timeSec } : {}),
+      source: "app",
+    });
   });
 
   app.get<{ Params: { id: string }; Querystring: { kind?: string } }>("/api/tutor/answers/:id/audio", async (req, reply) => {

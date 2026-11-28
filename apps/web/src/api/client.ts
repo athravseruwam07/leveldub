@@ -161,6 +161,15 @@ export const api = {
 
   askTutor: (body: AskTutorRequest) => request<AskTutorResponse>("/tutor/ask", { method: "POST", json: body }),
 
+  /** Push-to-talk: the recorded question is transcribed and answered by the server. */
+  askTutorAudio: (audio: Blob, opts: { sessionId: string | null; timeSec: number }) => {
+    const form = new FormData();
+    if (opts.sessionId) form.set("sessionId", opts.sessionId);
+    form.set("timeSec", String(opts.timeSec));
+    form.set("audio", audio, audio.type.includes("mp4") ? "question.m4a" : "question.webm");
+    return request<AskTutorResponse>("/tutor/ask-audio", { method: "POST", body: form });
+  },
+
   changeDifficulty: (sessionId: string, body: DifficultyRequest) =>
     request<DifficultyChange>(`/sessions/${enc(sessionId)}/difficulty`, { method: "POST", json: body }),
 
