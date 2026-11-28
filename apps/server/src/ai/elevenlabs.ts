@@ -4,6 +4,7 @@
  */
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { LANGUAGES, type LanguageCode } from "@leveldub/shared";
 import { config } from "../config.js";
 import { AppError } from "../errors.js";
 import { createLogger } from "../logger.js";
@@ -154,7 +155,7 @@ export async function synthesize(req: TtsRequest): Promise<string> {
       } catch (err) {
         if (err instanceof HttpError && err.status === 401 && /voice_access_denied|requires verification/i.test(err.body))
           throw new VoiceUnavailableError(req.voiceId, "Voice requires verification");
-        mapError(err, "generate Spanish speech");
+        mapError(err, `generate ${LANGUAGES[req.languageCode as LanguageCode]?.name ?? "dubbed"} speech`);
       }
     }),
   );

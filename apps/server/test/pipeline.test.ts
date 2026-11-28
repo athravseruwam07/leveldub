@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { overallProgress, type DialogueSegment } from "@leveldub/shared";
+import { adaptationGuide, CEFR, CEFR_LEVELS, overallProgress, type DialogueSegment } from "@leveldub/shared";
 import { parseYouTubeId } from "../src/media/youtube.js";
 import { segmentWords, type TimedWord } from "../src/pipeline/segmenter.js";
 import { countSyllables } from "../src/pipeline/syllables.js";
@@ -156,5 +156,33 @@ describe("segmentIndexAt", () => {
     expect(segmentIndexAt(list, 0.5)).toBe(-1);
     expect(segmentIndexAt(list, 3)).toBe(1);
     expect(segmentIndexAt(list, 100)).toBe(2);
+  });
+});
+
+describe("countSyllables (French, German, Portuguese)", () => {
+  it("drops the French mute e", () => {
+    expect(countSyllables("parle", "fr")).toBe(1);
+    expect(countSyllables("parlent", "fr")).toBe(1);
+    expect(countSyllables("Je parle avec mes amis demain", "fr")).toBe(9);
+  });
+  it("keeps German diphthongs as one syllable", () => {
+    expect(countSyllables("heute", "de")).toBe(2);
+    expect(countSyllables("Ich habe heute keine Zeit für dich", "de")).toBe(10);
+  });
+  it("splits Portuguese hiatus but not nasal diphthongs", () => {
+    expect(countSyllables("dia", "pt")).toBe(2);
+    expect(countSyllables("não", "pt")).toBe(1);
+    expect(countSyllables("Não sei se ele vai poder vir amanhã", "pt")).toBe(12);
+  });
+});
+
+describe("adaptationGuide", () => {
+  it("leaves the Spanish guidance exactly as it was", () => {
+    for (const level of CEFR_LEVELS) expect(adaptationGuide(level, "es")).toBe(CEFR[level].adaptationGuide);
+  });
+  it("never mentions Spanish for other languages", () => {
+    for (const language of ["fr", "de", "pt"] as const) {
+      for (const level of CEFR_LEVELS) expect(adaptationGuide(level, language)).not.toMatch(/Spanish|'ir a'|imperfecto|\(pretérito\)/);
+    }
   });
 });

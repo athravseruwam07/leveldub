@@ -2,7 +2,7 @@
  * Time-indexed lookups over subtitle lines and dialogue segments. All
  * queries are O(log n) binary searches so they can run every frame.
  */
-import type { AdaptedSegment, DialogueSegment } from "@leveldub/shared";
+import type { AdaptedSegment, DialogueSegment, LanguageCode } from "@leveldub/shared";
 import { buildCues } from "./subtitleCues";
 
 export interface TimedItem {
@@ -93,7 +93,7 @@ export interface PlayerLine extends TimedItem {
  *  - `source` / `target`: subtitle cues, a film-sized piece of a line at a
  *    time, with both languages shown in the same windows (see subtitleCues).
  */
-export function buildTimelines(segments: DialogueSegment[], adapted: AdaptedSegment[]) {
+export function buildTimelines(segments: DialogueSegment[], adapted: AdaptedSegment[], language: LanguageCode) {
   const adaptedById = new Map(adapted.map((a) => [a.segmentId, a]));
   const lines: PlayerLine[] = segments.map((seg) => {
     const a = adaptedById.get(seg.id);
@@ -113,7 +113,7 @@ export function buildTimelines(segments: DialogueSegment[], adapted: AdaptedSegm
     };
   });
 
-  const cues = buildCues(lines);
+  const cues = buildCues(lines, language);
   return { lines: new TimelineIndex(lines), source: new TimelineIndex(cues.source), target: new TimelineIndex(cues.target) };
 }
 

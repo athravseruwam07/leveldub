@@ -5,7 +5,7 @@
  * short spoken answer for VoiceOS (or a generated voice for in-app questions).
  */
 import { readFile } from "node:fs/promises";
-import { CEFR, LANGUAGES, type AskTutorRequest, type CommandSource, type TutorAnswer, type TutorIntent } from "@leveldub/shared";
+import { CEFR, LANGUAGES, type AskTutorRequest, type CommandSource, type LanguageCode, type TutorAnswer, type TutorIntent } from "@leveldub/shared";
 import { nanoid } from "nanoid";
 import { synthesize } from "../ai/elevenlabs.js";
 import { generateJson, text } from "../ai/gemini.js";
@@ -22,6 +22,30 @@ const logger = createLogger("tutor");
 
 /** Clear, neutral voice for the tutor (handles mixed English/Spanish). */
 const TUTOR_VOICE = "EXAVITQu4vr4xnSDxMaL";
+
+/** Examples quoted in the prompt, in the language being learned. Spanish keeps its tuned wording. */
+const EXAMPLES: Record<Exclude<LanguageCode, "en">, { word: string; base: string; speak: string }> = {
+  es: {
+    word: "'valioso' (valuable)",
+    base: "'from decir'",
+    speak: "It means you're really good, as advertised. Tal como dicen is a handy way to say just like they say.",
+  },
+  fr: {
+    word: "'précieux' (valuable)",
+    base: "'from dire'",
+    speak: "It means you're really good, just as they say. Comme on dit is a handy way to say as people say.",
+  },
+  de: {
+    word: "'wertvoll' (valuable)",
+    base: "'from sagen'",
+    speak: "It means you're really good, just like they say. Wie man sagt is a handy way to say as people say.",
+  },
+  pt: {
+    word: "'valioso' (valuable)",
+    base: "'from dizer'",
+    speak: "It means you're really good, just like they say. Como dizem is a handy way to say as people say.",
+  },
+};
 
 const INTENTS: TutorIntent[] = ["repeat_line", "meaning", "grammar", "translate", "pronunciation", "other"];
 
@@ -123,6 +147,7 @@ async function buildAnswer(opts: {
     is_current: l.segmentId === ctx.current?.segmentId,
   }));
 
+  const ex = EXAMPLES[track.language as Exclude<LanguageCode, "en">] ?? EXAMPLES.es;
   const system = [
     `You are a warm, concise ${lang.name} tutor inside a video player. The learner is an English speaker learning ${lang.name} at CEFR ${track.level} (${cefr.label}). They are watching "${video.title}" dubbed into ${lang.name} at their level.`,
     `They paused to ask about what they just heard. The lines below are the most recent dialogue (the one marked is_current, or else the last one, is on screen now). The ${lang.name.toLowerCase()} field is what they HEARD and read in the subtitles; english_original is the source video's dialogue, given only so you know what the speaker meant.`,
@@ -130,13 +155,13 @@ async function buildAnswer(opts: {
     "Rules:",
     "- Questions like \"what does this mean?\", \"explain this sentence\", \"what did he say?\" are about the current " + lang.name + " line: give its natural English meaning, then point out the 1–2 " + lang.name + " words or structures that carry that meaning.",
     "- Decide what they mean by \"that\", \"this\", \"he\", \"this word\": usually the current or most recent line, or its least common word.",
-    "- Answer in clear, simple English. Quote " + lang.name + " words exactly as they appear in the line, each with its English meaning, e.g. 'valioso' (valuable).",
+    "- Answer in clear, simple English. Quote " + lang.name + " words exactly as they appear in the line, each with its English meaning, e.g. " + ex.word + ".",
     "- intent: repeat_line (what was said), meaning (a word/phrase), grammar (why it's built that way), translate (what a line means), pronunciation (how to say something), other.",
     "- translate / repeat_line: title is the " + lang.name + " line (or the part asked about). meaning: title is the word or phrase. grammar: title names the structure. pronunciation: set pronunciation_text to the word/phrase; body breaks it into syllables with stress and one tip for English speakers.",
     "- translation: a natural English translation of the " + lang.name + " line you chose (translate the " + lang.name + ", not english_original).",
     "- body (max ~70 words): the card already shows the line and that translation above it, so the body explains the " + lang.name + ": the key words or phrases and how they build the meaning, any idiom or nuance, and for grammar the rule at a depth suited to " + track.level + " with one tiny example. Start straight with the " + lang.name + " words; never open with \"This sentence means\" or \"This translates to\", and don't repeat the translation.",
-    "- speak: what a tutor would say out loud in 1–2 short, natural sentences: the meaning, then one " + lang.name + " word or phrase from the line and what it means (e.g. It means you're really good, as advertised. Tal como dicen is a handy way to say just like they say.). It is read by a voice: no lists, no symbols, no quotation marks.",
-    "- terms: up to 4 useful " + lang.name + " words or phrases from the line (term exactly as in the line, meaning in English, note: part of speech or base form, e.g. 'from decir', or empty string).",
+    "- speak: what a tutor would say out loud in 1–2 short, natural sentences: the meaning, then one " + lang.name + " word or phrase from the line and what it means (e.g. " + ex.speak + "). It is read by a voice: no lists, no symbols, no quotation marks.",
+    "- terms: up to 4 useful " + lang.name + " words or phrases from the line (term exactly as in the line, meaning in English, note: part of speech or base form, e.g. " + ex.base + ", or empty string).",
     "- Never invent dialogue that isn't in the lines.",
   ].join("\n");
 

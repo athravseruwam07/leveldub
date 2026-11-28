@@ -1,9 +1,9 @@
 /**
- * Language adaptation: rewrite each English line as Spanish at the learner's
+ * Language adaptation: rewrite each English line in the target language at the learner's
  * CEFR level, sized to fit its timing slot. The model only ever sees line
  * IDs and text; timing stays in code.
  */
-import { CEFR, LANGUAGES, type CefrLevel, type DialogueSegment, type LanguageCode } from "@leveldub/shared";
+import { CEFR, LANGUAGES, adaptationGuide, type CefrLevel, type DialogueSegment, type LanguageCode } from "@leveldub/shared";
 import { cachedJson, hashKey } from "../ai/cache.js";
 import { generateJson, geminiModel, text } from "../ai/gemini.js";
 import { AppError } from "../errors.js";
@@ -39,18 +39,30 @@ const LINES_SCHEMA = {
   required: ["lines"],
 };
 
+/**
+ * Language-specific examples in the prompt. Spanish keeps the exact wording
+ * it was tuned with.
+ */
+const PROMPT_EXAMPLES: Record<Exclude<LanguageCode, "en">, { keyFacts: string; address: string }> = {
+  es: { keyFacts: "Gira a la derecha en Main Street. Luego, a la izquierda.", address: "tú or usted" },
+  fr: { keyFacts: "Tourne à droite dans Main Street. Puis à gauche.", address: "tu or vous" },
+  de: { keyFacts: "Bieg rechts in die Main Street ab. Dann links.", address: "du or Sie" },
+  pt: { keyFacts: "Vire à direita na Main Street. Depois, à esquerda.", address: "você or o senhor / a senhora" },
+};
+
 function systemPrompt(language: LanguageCode, level: CefrLevel): string {
+  const examples = PROMPT_EXAMPLES[language as Exclude<LanguageCode, "en">] ?? PROMPT_EXAMPLES.es;
   const lang = LANGUAGES[language];
   const cefr = CEFR[level];
   return [
     `You are an expert dubbing adapter and ${lang.name} teacher. You turn English video dialogue into ${lang.name} dub lines for a learner at CEFR level ${level} (${cefr.label}). The learner hears your lines spoken over the original video, so they must be comprehensible at ${level} and must fit the original timing.`,
     "",
-    `Level ${level} rules: ${cefr.adaptationGuide}`,
+    `Level ${level} rules: ${adaptationGuide(level, language)}`,
     "",
     "Always:",
     "- Preserve the meaning, narrative and every important fact: names, numbers, places, directions, cause and effect. Never invent information.",
-    "- Key facts beat full sentences: at lower levels, split ideas into short simple sentences but keep the facts (e.g. \"Gira a la derecha en Main Street. Luego, a la izquierda.\" rather than dropping the street). Cut only flourish, repetition and side remarks.",
-    "- Keep the form of address (tú or usted) consistent for each pair of speakers across the whole video.",
+    `- Key facts beat full sentences: at lower levels, split ideas into short simple sentences but keep the facts (e.g. "${examples.keyFacts}" rather than dropping the street). Cut only flourish, repetition and side remarks.`,
+    `- Keep the form of address (${examples.address}) consistent for each pair of speakers across the whole video.`,
     "- Adapt, don't translate word for word: choose vocabulary, grammar and idioms appropriate to the level. Make it sound like natural speech, not a textbook.",
     "- Stay within each line's max_syllables (spoken syllables). This is a hard timing limit: the line is spoken in the original line's time slot. Be concise: drop fillers (um, like, you know), repetitions and false starts; condense secondary detail before core meaning.",
     "- Return exactly one line per input id, with the same ids. Never merge, split, reorder or skip lines, and keep each line's content in that line.",

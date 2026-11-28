@@ -3,6 +3,7 @@
  * accounts for. The server reports progress within a stage; the overall
  * figure is derived from these weights so the bar moves honestly.
  */
+import { LANGUAGES, type LanguageCode } from "./languages.js";
 
 export const JOB_STAGES = [
   "queued",
@@ -36,6 +37,12 @@ export const STAGES: Record<JobStage, StageInfo> = {
   preparing_playback: { stage: "preparing_playback", label: "Preparing playback", weight: 6 },
   done: { stage: "done", label: "Ready", weight: 0 },
 };
+
+/** A stage's label for a job dubbing into `language` ("Generating French audio"). */
+export function stageLabel(stage: JobStage, language: LanguageCode): string {
+  const label = STAGES[stage].label;
+  return stage === "generating_speech" ? label.replace("Spanish", LANGUAGES[language].name) : label;
+}
 
 /** Stages shown to the user as a checklist (excludes queued/done). */
 export const VISIBLE_STAGES: JobStage[] = JOB_STAGES.filter((s) => s !== "queued" && s !== "done");

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { Check, Film, LoaderCircle, RefreshCw, SearchX, X } from "lucide-react";
-import { STAGES, VISIBLE_STAGES, type Job, type JobStage, type VideoSummary } from "@leveldub/shared";
+import { STAGES, VISIBLE_STAGES, stageLabel, type Job, type JobStage, type LanguageCode, type VideoSummary } from "@leveldub/shared";
 import { api, toRequestError } from "../api/client";
 import { subscribeToJob, type JobFeedStatus } from "../api/jobEvents";
 import { AppHeader } from "../components/AppHeader";
@@ -175,6 +175,7 @@ export function JobPage() {
           <ol className="mt-7 flex flex-col">
             {VISIBLE_STAGES.map((stage, i) => (
               <StageRow
+                language={job.targetLanguage}
                 key={stage}
                 stage={stage}
                 state={stageState(job, stage)}
@@ -240,10 +241,22 @@ function stageState(job: Job, stage: JobStage): StageState {
 
 function headline(job: Job): string {
   if (job.status === "queued" || job.stage === "queued") return STAGES.queued.label;
-  return `${STAGES[job.stage].label}…`;
+  return `${stageLabel(job.stage, job.targetLanguage)}…`;
 }
 
-function StageRow({ stage, state, detail, last }: { stage: JobStage; state: StageState; detail: string | null; last: boolean }) {
+function StageRow({
+  stage,
+  state,
+  detail,
+  last,
+  language,
+}: {
+  stage: JobStage;
+  state: StageState;
+  detail: string | null;
+  last: boolean;
+  language: LanguageCode;
+}) {
   return (
     <li className="relative flex gap-3.5 pb-4 last:pb-0">
       {!last && (
@@ -279,7 +292,7 @@ function StageRow({ stage, state, detail, last }: { stage: JobStage; state: Stag
             state === "failed" && "font-semibold text-danger",
           )}
         >
-          {STAGES[stage].label}
+          {stageLabel(stage, language)}
           <span className="sr-only">
             {state === "done" ? " (done)" : state === "active" ? " (in progress)" : state === "failed" ? " (failed)" : ""}
           </span>

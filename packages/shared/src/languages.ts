@@ -4,7 +4,7 @@
  * a config change rather than a hunt through the codebase.
  */
 
-export type LanguageCode = "en" | "es";
+export type LanguageCode = "en" | "es" | "fr" | "de" | "pt";
 
 export interface LanguageInfo {
   code: LanguageCode;
@@ -43,6 +43,38 @@ export const LANGUAGES: Record<LanguageCode, LanguageInfo> = {
     availableAsSource: false,
     syllablesPerSecond: 6.6,
     variety: "neutral Latin American Spanish",
+  },
+  // Speaking rates are scaled from measured rates relative to Spanish
+  // (French a little slower in syllables per second, German noticeably slower).
+  fr: {
+    code: "fr",
+    name: "French",
+    nativeName: "Français",
+    iso6393: "fra",
+    availableAsTarget: true,
+    availableAsSource: false,
+    syllablesPerSecond: 6.1,
+    variety: "standard European French",
+  },
+  de: {
+    code: "de",
+    name: "German",
+    nativeName: "Deutsch",
+    iso6393: "deu",
+    availableAsTarget: true,
+    availableAsSource: false,
+    syllablesPerSecond: 5.1,
+    variety: "standard German (Hochdeutsch)",
+  },
+  pt: {
+    code: "pt",
+    name: "Portuguese",
+    nativeName: "Português",
+    iso6393: "por",
+    availableAsTarget: true,
+    availableAsSource: false,
+    syllablesPerSecond: 6.2,
+    variety: "Brazilian Portuguese",
   },
 };
 

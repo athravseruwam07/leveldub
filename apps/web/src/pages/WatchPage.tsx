@@ -133,7 +133,7 @@ function WatchView({ manifest: initialManifest }: { manifest: PlaybackManifest }
   // The track can change mid-video (difficulty switch) without remounting the player.
   const [view, setView] = useState<TrackView>(() => ({
     manifest: initialManifest,
-    timelines: buildTimelines(initialManifest.segments, initialManifest.adaptedSegments),
+    timelines: buildTimelines(initialManifest.segments, initialManifest.adaptedSegments, initialManifest.track.language),
   }));
   const { manifest, timelines } = view;
   const { video, track } = manifest;
@@ -194,7 +194,7 @@ function WatchView({ manifest: initialManifest }: { manifest: PlaybackManifest }
   /** Swaps in another level of this video at the same moment and play state. */
   const switchTrack = useCallback(
     (next: PlaybackManifest) => {
-      const nextTimelines = buildTimelines(next.segments, next.adaptedSegments);
+      const nextTimelines = buildTimelines(next.segments, next.adaptedSegments, next.track.language);
       controller?.loadTrack({ lines: nextTimelines.lines, audioUrl: next.track.audioUrl });
       setView({ manifest: next, timelines: nextTimelines });
       // Bypass the router on purpose: a route change would reload the page's data.

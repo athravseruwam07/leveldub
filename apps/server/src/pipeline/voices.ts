@@ -127,7 +127,7 @@ export async function profileSpeakers(opts: {
   }
 }
 
-/** Premade voices known to sound natural in Spanish with multilingual models, in preference order. */
+/** Premade voices known to sound natural in Spanish (and other target languages) with multilingual models, in preference order. */
 const PREFERRED: Record<Exclude<Gender, "unknown">, { name: string; id: string; age: AgeGroup }[]> = {
   female: [
     { name: "Sarah", id: "EXAVITQu4vr4xnSDxMaL", age: "young" },

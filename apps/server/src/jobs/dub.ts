@@ -6,7 +6,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { CEFR, type CefrLevel, type DialogueSegment, type LanguageCode } from "@leveldub/shared";
+import { CEFR, LANGUAGES, type CefrLevel, type DialogueSegment, type LanguageCode } from "@leveldub/shared";
 import { limiter } from "../ai/http.js";
 import { config } from "../config.js";
 import { segments as segmentRepo } from "../db/segments.js";
@@ -203,7 +203,7 @@ export async function dub(ctx: JobContext, video: VideoRecord, language: Languag
     background = workBg;
   }
 
-  ctx.progress(0.7, "Mixing the Spanish track");
+  ctx.progress(0.7, `Mixing the ${LANGUAGES[language].name} track`);
   const timeline = buildSpeechTimeline(
     placed.map((p) => ({ start: p.line.slot.start, samples: p.samples })),
     video.durationSec,
@@ -216,7 +216,7 @@ export async function dub(ctx: JobContext, video: VideoRecord, language: Languag
     speechWav,
     output: dubTmp,
     durationSec: video.durationSec,
-    onProgress: (p) => ctx.progress(0.7 + p * 0.28, "Mixing the Spanish track"),
+    onProgress: (p) => ctx.progress(0.7 + p * 0.28, `Mixing the ${LANGUAGES[language].name} track`),
   });
   ctx.progress(1);
 

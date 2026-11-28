@@ -6,6 +6,7 @@
  * cue for cue when it fits, otherwise in a few more pieces across the same
  * span, so the two languages always appear and disappear together.
  */
+import type { LanguageCode } from "@leveldub/shared";
 import type { TimedItem } from "./timeline";
 
 export interface SubtitleCue extends TimedItem {
@@ -21,10 +22,25 @@ const CUE_BASE_WEIGHT = 8;
 
 const PHRASE_END = /[.!?…;:,—–]["')\]»]*$/;
 const SENTENCE_END = /[.!?…]["')\]»]*$/;
-/** Words a subtitle line shouldn't end on (it reads as cut mid-phrase). */
-const DANGLING = new Set(
-  "a al and as at but by de del el en for from in la las lo los of on or para pero por que the to un una unos unas y o with your tu su mi my".split(" "),
-);
+/**
+ * Words a subtitle line shouldn't end on (it reads as cut mid-phrase). The
+ * first list covers Spanish and English; other languages add their own.
+ */
+const DANGLING_BASE = "a al and as at but by de del el en for from in la las lo los of on or para pero por que the to un una unos unas y o with your tu su mi my";
+const DANGLING_EXTRA: Partial<Record<LanguageCode, string>> = {
+  fr: "à au aux ce ces dans des du et le les leur ma mais mes mon ne ou par pour qui sa ses son sur ta tes ton une vos votre",
+  de: "am an auf aus bei das dem den der des die ein eine einem einen einer im in mit nach oder sein seine über um und unter vom von vor zu zum zur",
+  pt: "à ao aos as às com da das do dos e em mas na nas no nos num numa os ou pela pelo seu sua um uma",
+};
+const danglingCache = new Map<LanguageCode, Set<string>>();
+function danglingWords(language: LanguageCode): Set<string> {
+  let set = danglingCache.get(language);
+  if (!set) {
+    set = new Set(`${DANGLING_BASE} ${DANGLING_EXTRA[language] ?? ""}`.trim().split(/\s+/));
+    danglingCache.set(language, set);
+  }
+  return set;
+}
 
 /** How many pieces keep `text` within `maxChars` each. */
 export function pieceCount(text: string, maxChars: number): number {
@@ -40,7 +56,8 @@ function words(text: string): string[] {
  * boundaries and preferring the end of a sentence or clause near each ideal
  * cut point.
  */
-export function splitText(text: string, n: number): string[] {
+export function splitText(text: string, n: number, language: LanguageCode = "es"): string[] {
+  const dangling = danglingWords(language);
   const w = words(text);
   if (n <= 1 || w.length <= 1) return [w.join(" ")];
   n = Math.min(n, w.length);
@@ -67,7 +84,7 @@ export function splitText(text: string, n: number): string[] {
       const word = w[i]!;
       const bare = word.toLowerCase().replace(/[^\p{L}]/gu, "");
       const bonus = SENTENCE_END.test(word) ? 0.6 * avg : PHRASE_END.test(word) ? 0.4 * avg : 0;
-      const penalty = DANGLING.has(bare) ? 0.4 * avg : 0;
+      const penalty = dangling.has(bare) ? 0.4 * avg : 0;
       const score = Math.abs(ends[i]! - ideal) - bonus + penalty;
       if (score < bestScore) {
         bestScore = score;
@@ -117,7 +134,7 @@ interface CueSegment {
  * (that's what the viewer hears); a line that wasn't dubbed keeps its
  * original timing and shows only the English.
  */
-export function buildCues(segments: CueSegment[]): { target: SubtitleCue[]; source: SubtitleCue[] } {
+export function buildCues(segments: CueSegment[], targetLanguage: LanguageCode = "es"): { target: SubtitleCue[]; source: SubtitleCue[] } {
   const target: SubtitleCue[] = [];
   const source: SubtitleCue[] = [];
   for (const seg of segments) {
@@ -132,8 +149,8 @@ export function buildCues(segments: CueSegment[]): { target: SubtitleCue[]; sour
       continue;
     }
 
-    // The Spanish sets the cues; it's what the viewer is reading along to.
-    const targetPieces = splitText(seg.target!, pieceCount(seg.target!, MAX_TARGET_CHARS));
+    // The dubbed language sets the cues; it's what the viewer is reading along to.
+    const targetPieces = splitText(seg.target!, pieceCount(seg.target!, MAX_TARGET_CHARS), targetLanguage);
     const targetWindows = windowsFor(targetPieces, start, end);
     targetPieces.forEach((text, i) => target.push({ id: `${seg.id}#${i}`, ...targetWindows[i]!, text }));
 
