@@ -1,0 +1,181 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens. Every colour, font, radius and easing the app uses lives
+ * here; components reference them through Tailwind utilities
+ * (bg-ink-900, text-accent, font-display, rounded-panel, ease-soft…).
+ */
+@theme {
+  --font-display: "Fraunces", "Iowan Old Style", Georgia, serif;
+  --font-sans: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+
+  /* Warm near-black neutrals. */
+  --color-ink-950: #0c0b0a;
+  --color-ink-900: #12110f;
+  --color-ink-850: #181614;
+  --color-ink-800: #1f1d1a;
+  --color-ink-750: #262320;
+  --color-ink-700: #2f2c28;
+  --color-ink-600: #423e38;
+  --color-ink-500: #615c54;
+  --color-ink-400: #8e887e;
+  --color-ink-300: #b6afa4;
+  --color-ink-200: #d9d3c9;
+  --color-ink-100: #eee9e1;
+  --color-ink-50: #f8f5f0;
+
+  /* One warm accent: saffron. */
+  --color-accent: #f0a255;
+  --color-accent-bright: #f6b878;
+  --color-accent-deep: #c97a32;
+  --color-accent-ink: #1d1206;
+
+  --color-success: #8cc9a4;
+  --color-danger: #ee8a78;
+  --color-warning: #e9c46a;
+
+  --radius-control: 0.625rem;
+  --radius-panel: 1.125rem;
+
+  --ease-soft: cubic-bezier(0.22, 0.8, 0.24, 1);
+
+  --animate-fade-in: fade-in 260ms var(--ease-soft) both;
+  --animate-rise-in: rise-in 300ms var(--ease-soft) both;
+  --animate-spin-slow: spin 1.4s linear infinite;
+
+  @keyframes fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes rise-in {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: none; }
+  }
+}
+
+:root {
+  color-scheme: dark;
+  --header-h: 4rem;
+}
+
+html {
+  background: var(--color-ink-950);
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background: var(--color-ink-950);
+  color: var(--color-ink-100);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  overflow-x: hidden;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--color-accent) 35%, transparent);
+  color: var(--color-ink-50);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+button {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: not-allowed;
+}
+
+.font-display {
+  font-optical-sizing: auto;
+  font-variation-settings: "SOFT" 30;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Thin, quiet scrollbars for inner scroll areas. */
+.scroll-quiet {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-ink-600) transparent;
+}
+.scroll-quiet::-webkit-scrollbar {
+  width: 8px;
+}
+.scroll-quiet::-webkit-scrollbar-thumb {
+  background: var(--color-ink-600);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+/* Subtitle text: legible over any frame. */
+.subtitle-line {
+  text-shadow:
+    0 1px 2px rgb(0 0 0 / 0.9),
+    0 0 12px rgb(0 0 0 / 0.55);
+  text-wrap: balance;
+}
+
+/* Player range inputs (volume). */
+.range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--color-ink-50) 0,
+    var(--color-ink-50) var(--fill, 0%),
+    rgb(255 255 255 / 0.25) var(--fill, 0%)
+  );
+  cursor: pointer;
+}
+.range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--color-ink-50);
+  border: 0;
+}
+.range::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--color-ink-50);
+  border: 0;
+}
+
+/* Fallback fullscreen when the Fullscreen API is unavailable (iOS Safari). */
+.player-pseudo-fullscreen {
+  position: fixed !important;
+  inset: 0;
+  z-index: 100;
+  width: 100vw !important;
+  height: 100dvh !important;
+  max-height: none !important;
+  border-radius: 0 !important;
+  aspect-ratio: auto !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

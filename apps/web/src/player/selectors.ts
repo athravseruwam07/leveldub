@@ -1,0 +1,20 @@
+import type { PlayerState } from "./PlayerController";
+
+export const selectPlaying = (s: PlayerState) => s.playing;
+export const selectTime = (s: PlayerState) => s.currentTime;
+export const selectDuration = (s: PlayerState) => s.duration;
+export const selectRate = (s: PlayerState) => s.rate;
+export const selectVolume = (s: PlayerState) => s.volume;
+export const selectMuted = (s: PlayerState) => s.muted;
+export const selectAudioMode = (s: PlayerState) => s.audioMode;
+export const selectDubAvailable = (s: PlayerState) => s.dubAvailable;
+export const selectTargetSubs = (s: PlayerState) => s.subtitles.target;
+export const selectSourceSubs = (s: PlayerState) => s.subtitles.source;
+export const selectFullscreen = (s: PlayerState) => s.fullscreen;
+export const selectActiveSegment = (s: PlayerState) => s.activeSegmentId;
+export const selectBuffering = (s: PlayerState) => s.buffering;
+export const selectBuffered = (s: PlayerState) => s.buffered;
+export const selectEnded = (s: PlayerState) => s.ended;
+export const selectStarted = (s: PlayerState) => s.started;
+export const selectError = (s: PlayerState) => s.error;
+export const selectNotice = (s: PlayerState) => s.notice;

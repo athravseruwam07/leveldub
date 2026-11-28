@@ -1,0 +1,17 @@
+{
+  "name": "leveldub",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.2.2",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @leveldub/server --filter @leveldub/web dev",
+    "build": "pnpm --filter @leveldub/web build",
+    "start": "pnpm build && pnpm --filter @leveldub/server start",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm --filter @leveldub/server test",
+    "verify-sync": "pnpm --filter @leveldub/server verify-sync"
+  }
+}
