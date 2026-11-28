@@ -9,6 +9,7 @@
  * renders inside the fullscreen player.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { fullscreenElement, onFullscreenChange } from "../player/fullscreen";
 
 export const PUSH_TO_TALK_KEY = "t";
 export const PUSH_TO_TALK_LABEL = "T";
@@ -210,13 +211,22 @@ export function usePushToTalk(enabled: boolean, handlers: Handlers): PushToTalk 
     };
     // Switching away mid-question: keep what was said and send it.
     const onBlur = () => stop();
-    window.addEventListener("keydown", onKeyDown);
+    // In native fullscreen the browser takes Escape to exit and the page may
+    // never see the key, so leaving fullscreen mid-question counts as cancel.
+    const offFullscreen = onFullscreenChange(() => {
+      if (fullscreenElement()) return;
+      if (stateRef.current === "listening" || stateRef.current === "starting") cancel();
+    });
+    // Capture phase: Escape while asking must cancel the question only, before
+    // the player's shortcuts see it (Escape there also exits fullscreen).
+    window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", onBlur);
     return () => {
-      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
+      offFullscreen();
     };
   }, [enabled, start, stop, cancel]);
 

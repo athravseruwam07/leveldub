@@ -29,6 +29,7 @@ import { useTutor } from "../tutor/useTutor";
 import { PushToTalkContext, usePushToTalk } from "../tutor/pushToTalk";
 import { SidePanel } from "../watch/SidePanel";
 import { TranscriptPanel } from "../watch/TranscriptPanel";
+import { QUIZ_ENABLED } from "../lib/features";
 
 export function WatchPage() {
   const { trackId = "" } = useParams();
@@ -268,26 +269,32 @@ function WatchView({ manifest: initialManifest }: { manifest: PlaybackManifest }
     return () => unsubscribe?.();
   }, [controller]);
   const startQuiz = useMemo(
-    () => (sessionId ? () => navigate(`/quiz/new?session=${encodeURIComponent(sessionId)}`) : null),
+    () => (QUIZ_ENABLED && sessionId ? () => navigate(`/quiz/new?session=${encodeURIComponent(sessionId)}`) : null),
     [sessionId, navigate],
   );
 
-  // The answer card sits over the video when there's room (or in fullscreen), below it on phones.
+  // The tutor bubble is always over the video; the full answer opens over it
+  // when there's room (or in fullscreen), below it on phones.
   const wide = useMediaQuery("(min-width: 640px)");
   const fullscreen = useSyncExternalStore(
     controller ? controller.subscribe : noopSubscribe,
     () => controller?.getState().fullscreen ?? false,
   );
   const cardInside = wide || fullscreen;
+  // Below the video on phones: the tutor's details open here.
+  const [inlineSlot, setInlineSlot] = useState<HTMLDivElement | null>(null);
   const card =
     tutor.card && controller ? (
       <AnswerCard
         key={tutor.card.thread}
         card={tutor.card}
         controller={controller}
+        detailsOpen={tutor.detailsOpen}
+        onOpenDetails={tutor.openDetails}
+        onCloseDetails={tutor.closeDetails}
         onClose={tutor.close}
         onResume={tutor.resume}
-        variant={cardInside ? "overlay" : "inline"}
+        inlineSlot={cardInside ? null : inlineSlot}
         targetLang={track.language}
         sourceLang={video.sourceLanguage}
       />
@@ -340,11 +347,12 @@ function WatchView({ manifest: initialManifest }: { manifest: PlaybackManifest }
             labels={labels}
             refs={refs}
             controller={controller}
-            overlay={cardInside ? card : null}
+            overlay={card}
             onQuiz={startQuiz}
-            quietSubtitles={cardInside && tutor.card?.phase === "answer" && tutor.card.answer.line !== null}
+            liftSubtitles={!!tutor.card && !(tutor.detailsOpen && tutor.card.phase === "answer" && cardInside)}
+            quietSubtitles={cardInside && tutor.detailsOpen && tutor.card?.phase === "answer" && tutor.card.answer.line !== null}
           />
-          {!cardInside && card && controller && <PlayerProvider controller={controller}>{card}</PlayerProvider>}
+          {!cardInside && <div ref={setInlineSlot} />}
           {recommendation.recommendation && (
             <RecommendationBar
               recommendation={recommendation.recommendation}

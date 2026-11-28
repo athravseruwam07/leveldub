@@ -31,13 +31,15 @@ interface PlayerFrameProps {
   onQuiz?: (() => void) | null;
   /** Hide subtitles while paused (e.g. a tutor card already shows the line). */
   quietSubtitles?: boolean;
+  /** The tutor bubble is showing: subtitles move up to make room. */
+  liftSubtitles?: boolean;
 }
 
 /**
  * The video surface: media elements, subtitle overlay and control bar. The
  * container is what goes fullscreen, so overlays stay visible there.
  */
-export function PlayerFrame({ manifest, timelines, labels, refs, controller, overlay, onQuiz = null, quietSubtitles = false }: PlayerFrameProps) {
+export function PlayerFrame({ manifest, timelines, labels, refs, controller, overlay, onQuiz = null, quietSubtitles = false, liftSubtitles = false }: PlayerFrameProps) {
   const { video } = manifest;
   return (
     <div
@@ -66,6 +68,7 @@ export function PlayerFrame({ manifest, timelines, labels, refs, controller, ove
             overlay={overlay}
             onQuiz={onQuiz}
             quietSubtitles={quietSubtitles}
+            liftSubtitles={liftSubtitles}
           />
         </PlayerProvider>
       ) : (
@@ -85,6 +88,7 @@ function PlayerChrome({
   overlay,
   onQuiz,
   quietSubtitles,
+  liftSubtitles,
 }: Omit<PlayerFrameProps, "refs" | "controller"> & { controller: PlayerController }) {
   const playing = usePlayerState(selectPlaying);
   const started = usePlayerState(selectStarted);
@@ -143,7 +147,9 @@ function PlayerChrome({
 
   return (
     <div
-      className={cx("absolute inset-0", !visible && "cursor-none")}
+      // Overlays (the tutor bubble) follow the control bar through this attribute.
+      data-controls={visible ? "shown" : "hidden"}
+      className={cx("group/chrome absolute inset-0", !visible && "cursor-none")}
       onPointerMove={(event) => {
         if (event.pointerType === "mouse") poke();
       }}
@@ -174,6 +180,7 @@ function PlayerChrome({
           targetLang={manifest.track.language}
           sourceLang={manifest.video.sourceLanguage}
           raised={visible}
+          lifted={liftSubtitles}
         />
       )}
 

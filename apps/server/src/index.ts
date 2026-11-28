@@ -56,9 +56,10 @@ async function main() {
 
   // Production: serve the built web app with SPA fallback.
   if (existsSync(config.webDistDir)) {
-    await app.register(fastifyStatic, { root: config.webDistDir, prefix: "/", wildcard: false });
+    // wildcard: files are looked up per request, so a rebuild needs no restart.
+    await app.register(fastifyStatic, { root: config.webDistDir, prefix: "/", wildcard: true });
     app.setNotFoundHandler((req, reply) => {
-      if (req.method === "GET" && !req.url.startsWith("/api/") && !req.url.startsWith("/media/"))
+      if (req.method === "GET" && !req.url.startsWith("/api/") && !req.url.startsWith("/media/") && !req.url.startsWith("/assets/"))
         return reply.sendFile("index.html", config.webDistDir);
       return reply.code(404).send({ error: { code: "NOT_FOUND", message: "Not found." } });
     });

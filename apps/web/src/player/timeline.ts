@@ -3,6 +3,7 @@
  * queries are O(log n) binary searches so they can run every frame.
  */
 import type { AdaptedSegment, DialogueSegment } from "@leveldub/shared";
+import { buildCues } from "./subtitleCues";
 
 export interface TimedItem {
   id: string;
@@ -89,7 +90,8 @@ export interface PlayerLine extends TimedItem {
  * Builds the timelines the player needs from a manifest:
  *  - `lines`: one entry per dialogue segment spanning both the original and
  *    the dubbed timing, used for navigation and the transcript.
- *  - `source` / `target`: per-language subtitle timing.
+ *  - `source` / `target`: subtitle cues, a film-sized piece of a line at a
+ *    time, with both languages shown in the same windows (see subtitleCues).
  */
 export function buildTimelines(segments: DialogueSegment[], adapted: AdaptedSegment[]) {
   const adaptedById = new Map(adapted.map((a) => [a.segmentId, a]));
@@ -111,13 +113,8 @@ export function buildTimelines(segments: DialogueSegment[], adapted: AdaptedSegm
     };
   });
 
-  const source = new TimelineIndex(
-    segments.map((s) => ({ id: s.id, start: s.start, end: s.end, text: s.text })),
-  );
-  const target = new TimelineIndex(
-    adapted.map((a) => ({ id: a.segmentId, start: a.start, end: a.end, text: a.text })),
-  );
-  return { lines: new TimelineIndex(lines), source, target };
+  const cues = buildCues(lines);
+  return { lines: new TimelineIndex(lines), source: new TimelineIndex(cues.source), target: new TimelineIndex(cues.target) };
 }
 
 export type Timelines = ReturnType<typeof buildTimelines>;

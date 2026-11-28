@@ -116,7 +116,7 @@ const HistoryItem = memo(function HistoryItem({ answer, controller, targetLang, 
   };
 
   return (
-    <li className="border-b border-white/[0.05] px-4 pt-3.5 last:border-b-0">
+    <li className="border-b border-white/[0.05] px-4 pt-3.5 pb-4 last:border-b-0">
       <div className="mb-1.5 flex items-baseline gap-2 text-xs text-ink-500">
         <button
           type="button"
@@ -131,7 +131,6 @@ const HistoryItem = memo(function HistoryItem({ answer, controller, targetLang, 
       </div>
       <AnswerBody
         answer={answer}
-        controller={controller}
         targetLang={targetLang}
         sourceLang={sourceLang}
         pronunciationPlaying={playing}

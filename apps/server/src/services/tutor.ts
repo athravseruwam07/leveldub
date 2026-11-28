@@ -30,10 +30,10 @@ const SCHEMA = {
   properties: {
     intent: { type: "string", enum: INTENTS },
     segment_id: { type: "string", description: "id of the line the question is about, or empty string" },
-    title: { type: "string", description: "Card heading: the word, phrase or line being explained (max ~8 words)" },
+    title: { type: "string", description: "Card heading: the target-language word, phrase or line being explained (max ~8 words)" },
     body: { type: "string", description: "Explanation for the card, max ~80 words, plain text" },
     speak: { type: "string", description: "1–2 short sentences to say aloud, max ~35 words" },
-    translation: { type: "string", description: "English meaning of the chosen line, or empty string" },
+    translation: { type: "string", description: "Natural English translation of the chosen target-language line, or empty string" },
     terms: {
       type: "array",
       items: {
@@ -124,15 +124,19 @@ async function buildAnswer(opts: {
   }));
 
   const system = [
-    `You are a warm, concise ${lang.name} tutor inside a video player. The learner is at CEFR ${track.level} (${cefr.label}) and is watching "${video.title}" dubbed into ${lang.name} at their level.`,
-    `They paused to ask a question about what they just heard. The lines below are what was said most recently (the last one, or the one marked is_current, is on screen now). The ${lang.name} text is what they HEARD; english_original is the source video's dialogue.`,
+    `You are a warm, concise ${lang.name} tutor inside a video player. The learner is an English speaker learning ${lang.name} at CEFR ${track.level} (${cefr.label}). They are watching "${video.title}" dubbed into ${lang.name} at their level.`,
+    `They paused to ask about what they just heard. The lines below are the most recent dialogue (the one marked is_current, or else the last one, is on screen now). The ${lang.name.toLowerCase()} field is what they HEARD and read in the subtitles; english_original is the source video's dialogue, given only so you know what the speaker meant.`,
+    "Your job is to teach the " + lang.name + ". Every answer is about the " + lang.name + " words they heard: what they mean and how they work. Never summarize, explain or comment on the video's topic, and never quote english_original.",
     "Rules:",
-    "- Answer in clear, simple English, quoting the exact " + lang.name + " words from the lines.",
-    "- Decide what they mean by \"that\", \"he\", \"this word\": usually the current or most recent line, or its least common word.",
-    "- intent: repeat_line (what was said), meaning (a word/phrase), grammar (why it's built that way), translate (explain in English), pronunciation (how to say something), other.",
-    "- repeat_line: title is the line; body gives it and its meaning. translate: give a natural English meaning plus any nuance. grammar: name the structure and why, at a depth suitable for " + track.level + ", with one tiny example. meaning: the word's meaning here plus 1–2 related terms. pronunciation: set pronunciation_text to the word/phrase, body breaks it into syllables with stress and one tip for English speakers.",
-    "- speak: what a tutor would say out loud in 1–2 short sentences (it is read by a voice; no lists, no symbols).",
-    "- terms: up to 4 useful words or phrases from the line (term in " + lang.name + ", meaning in English, short note or empty string).",
+    "- Questions like \"what does this mean?\", \"explain this sentence\", \"what did he say?\" are about the current " + lang.name + " line: give its natural English meaning, then point out the 1–2 " + lang.name + " words or structures that carry that meaning.",
+    "- Decide what they mean by \"that\", \"this\", \"he\", \"this word\": usually the current or most recent line, or its least common word.",
+    "- Answer in clear, simple English. Quote " + lang.name + " words exactly as they appear in the line, each with its English meaning, e.g. 'valioso' (valuable).",
+    "- intent: repeat_line (what was said), meaning (a word/phrase), grammar (why it's built that way), translate (what a line means), pronunciation (how to say something), other.",
+    "- translate / repeat_line: title is the " + lang.name + " line (or the part asked about). meaning: title is the word or phrase. grammar: title names the structure. pronunciation: set pronunciation_text to the word/phrase; body breaks it into syllables with stress and one tip for English speakers.",
+    "- translation: a natural English translation of the " + lang.name + " line you chose (translate the " + lang.name + ", not english_original).",
+    "- body (max ~70 words): the card already shows the line and that translation above it, so the body explains the " + lang.name + ": the key words or phrases and how they build the meaning, any idiom or nuance, and for grammar the rule at a depth suited to " + track.level + " with one tiny example. Start straight with the " + lang.name + " words; never open with \"This sentence means\" or \"This translates to\", and don't repeat the translation.",
+    "- speak: what a tutor would say out loud in 1–2 short, natural sentences: the meaning, then one " + lang.name + " word or phrase from the line and what it means (e.g. It means you're really good, as advertised. Tal como dicen is a handy way to say just like they say.). It is read by a voice: no lists, no symbols, no quotation marks.",
+    "- terms: up to 4 useful " + lang.name + " words or phrases from the line (term exactly as in the line, meaning in English, note: part of speech or base form, e.g. 'from decir', or empty string).",
     "- Never invent dialogue that isn't in the lines.",
   ].join("\n");
 
@@ -175,7 +179,7 @@ async function buildAnswer(opts: {
     intent,
     speak: res.speak,
     title: res.title,
-    body: res.body,
+    body: trimRestatedTranslation(res.body),
     line:
       chosen && chosen.adapted
         ? { segmentId: chosen.segmentId, text: chosen.adapted, translation: res.translation || chosen.original }
@@ -197,6 +201,16 @@ async function buildAnswer(opts: {
     .run(id, opts.sessionId, opts.trackId, answer.segmentId, JSON.stringify(answer), speechPath, pronPath, answer.createdAt);
   logger.info("Answered", { intent, segmentId: answer.segmentId, source: opts.source });
   return answer;
+}
+
+/**
+ * The card shows the line's translation right above the body, so an opening
+ * "This translates to …" sentence only repeats it. The model sometimes adds
+ * one anyway; drop it when something else follows.
+ */
+export function trimRestatedTranslation(body: string): string {
+  const trimmed = body.replace(/^\s*(?:this|that|it)(?: (?:sentence|line|phrase))? (?:translates to|means|is saying)\b[^.!?]*[.!?]\s*/i, "");
+  return trimmed.trim() ? trimmed.trim() : body.trim();
 }
 
 export async function tutorAudio(answerId: string, kind: "speech" | "pronunciation"): Promise<Buffer | null> {

@@ -422,6 +422,14 @@ export class PlayerController {
 
   private async setFullscreen(fullscreen: boolean): Promise<void> {
     if (fullscreen === this.state.fullscreen) return;
+    // Leaving the CSS fallback: the browser was never in native fullscreen,
+    // so exitFullscreen() would be a no-op and leave the player stuck.
+    if (!fullscreen && this.pseudoFullscreen) {
+      this.pseudoFullscreen = false;
+      this.container.classList.remove(PSEUDO_FULLSCREEN_CLASS);
+      this.set({ fullscreen: false });
+      return;
+    }
     if (isFullscreenSupported()) {
       try {
         if (fullscreen) await requestFullscreen(this.container);

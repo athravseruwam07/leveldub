@@ -42,6 +42,11 @@
 
   --animate-fade-in: fade-in 260ms var(--ease-soft) both;
   --animate-rise-in: rise-in 300ms var(--ease-soft) both;
+  /* Grows out of the tutor bubble. "backwards" drops the clip at the end so the shadow shows. */
+  --animate-expand-from-pill: expand-from-pill 420ms var(--ease-soft) backwards;
+  --animate-fade-in-late: fade-in 260ms 140ms var(--ease-soft) both;
+  --animate-eq: eq 900ms ease-in-out infinite;
+  --animate-dot: dot 1100ms ease-in-out infinite;
   --animate-spin-slow: spin 1.4s linear infinite;
 
   @keyframes fade-in {
@@ -51,6 +56,18 @@
   @keyframes rise-in {
     from { opacity: 0; transform: translateY(6px); }
     to { opacity: 1; transform: none; }
+  }
+  @keyframes expand-from-pill {
+    from { clip-path: inset(calc(100% - 2.5rem) calc(50% - 6.5rem) 0 calc(50% - 6.5rem) round 1.25rem); }
+    to { clip-path: inset(0 0 0 0 round 1rem); }
+  }
+  @keyframes eq {
+    0%, 100% { transform: scaleY(0.3); }
+    50% { transform: scaleY(1); }
+  }
+  @keyframes dot {
+    0%, 100% { opacity: 0.3; transform: translateY(0); }
+    50% { opacity: 1; transform: translateY(-2px); }
   }
 }
 

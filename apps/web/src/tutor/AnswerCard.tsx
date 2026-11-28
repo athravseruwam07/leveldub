@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Mic, Pause, Play, RotateCcw, Volume2, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { AlertCircle, ChevronDown, ChevronUp, Mic, Pause, Play, Volume2, X } from "lucide-react";
 import type { TutorAnswer } from "@leveldub/shared";
 import { usePlayerState } from "../player/context";
 import type { PlayerController } from "../player/PlayerController";
@@ -11,10 +12,18 @@ import { PUSH_TO_TALK_LABEL, usePushToTalkContext } from "./pushToTalk";
 interface AnswerCardProps {
   card: TutorCard;
   controller: PlayerController;
+  /** The full answer is open (otherwise a small chip stands in for it). */
+  detailsOpen: boolean;
+  onOpenDetails: () => void;
+  /** Folds the details back into the bubble. */
+  onCloseDetails: () => void;
   onClose: () => void;
   onResume: () => void;
-  /** Over the video (wide screens, fullscreen) or below it (phones). */
-  variant: "overlay" | "inline";
+  /**
+   * Where the details go on narrow screens (below the video). Null keeps them
+   * over the video (wide screens, fullscreen).
+   */
+  inlineSlot: HTMLElement | null;
   targetLang: string;
   sourceLang: string;
 }
@@ -22,16 +31,25 @@ interface AnswerCardProps {
 /** Pause after the spoken answer ends before playback resumes, in seconds. */
 const AFTER_AUDIO_SEC = 3;
 const MIN_READ_SEC = 2;
+/** How long a bubble stays once the video is playing again. */
+const CHIP_LINGER_MS = 5000;
+/** A question still unanswered after this long is given up on (it still lands in the Tutor tab if it arrives). */
+const THINKING_TIMEOUT_MS = 40_000;
+/** Recording ended but the recording bubble is still up: tidy it away after this. */
+const STALE_LISTENING_MS = 1500;
+/** How long an error bubble stays. */
+const ERROR_LINGER_MS = 7000;
 
 /** Actions that mean the viewer took over playback themselves. */
 const MANUAL_ACTIONS = new Set(["play", "pause", "togglePlay", "seek", "seekBy", "seekToSegment", "previousSegment", "nextSegment", "replaySegment"]);
 
 /**
- * The tutor's answer, shown where the viewer is looking. Plays the spoken
- * answer (in-app questions) and slow pronunciation, then resumes the video
- * by itself unless the viewer engages with the card or takes over playback.
+ * The tutor over the video. Asking shows only a small bubble (recording,
+ * then thinking). The answer is spoken, with a chip the viewer can open for
+ * the full explanation; the video then resumes by itself unless the viewer
+ * engages or takes over playback.
  */
-export function AnswerCard({ card, controller, onClose, onResume, variant, targetLang, sourceLang }: AnswerCardProps) {
+export function AnswerCard({ card, controller, detailsOpen, onOpenDetails, onCloseDetails, onClose, onResume, inlineSlot, targetLang, sourceLang }: AnswerCardProps) {
   const playing = usePlayerState(selectPlaying);
   const [interacted, setInteracted] = useState(false);
   const engage = useCallback(() => setInteracted(true), []);
@@ -43,7 +61,8 @@ export function AnswerCard({ card, controller, onClose, onResume, variant, targe
     });
   }, [controller]);
 
-  // Escape dismisses the card (unless typing, or an open menu handles it).
+  // Escape dismisses (unless typing, or an open menu handles it). While
+  // recording, push-to-talk handles Escape itself.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || card.phase === "listening") return;
@@ -57,6 +76,7 @@ export function AnswerCard({ card, controller, onClose, onResume, variant, targe
 
   const answer = card.phase === "answer" ? card.answer : null;
   const audio = useAnswerAudio(answer, controller, playing);
+  const showDetails = card.phase === "answer" && detailsOpen;
 
   const countdownSec =
     card.phase === "answer" && card.autoResume && !interacted && !playing && audio.done
@@ -64,219 +84,426 @@ export function AnswerCard({ card, controller, onClose, onResume, variant, targe
         ? AFTER_AUDIO_SEC
         : Math.max(MIN_READ_SEC, card.answer.resumeAfterSec || 0)
       : null;
-  const remaining = useCountdown(countdownSec, onResume);
+  // With the details open, resuming also puts them away. The chip stays a
+  // little longer so the answer can still be opened.
+  const remaining = useCountdown(countdownSec, () => {
+    if (showDetails) onResume();
+    else controller.dispatch({ type: "play" }, { source: "app" });
+  });
+
+  // A bubble never outstays its welcome: it leaves a few seconds after the
+  // video is going again, an error leaves by itself, and a question that
+  // never gets an answer is given up on.
+  const lingerMs =
+    card.phase === "failed"
+      ? ERROR_LINGER_MS
+      : card.phase !== "listening" && !showDetails && playing
+        ? CHIP_LINGER_MS
+        : card.phase === "thinking"
+          ? THINKING_TIMEOUT_MS
+          : null;
+  useEffect(() => {
+    if (lingerMs === null) return;
+    const timer = setTimeout(onClose, lingerMs);
+    return () => clearTimeout(timer);
+  }, [lingerMs, card.phase, onClose]);
+
+  const openDetails = () => {
+    engage();
+    // Reading takes the viewer's attention: hold the video.
+    if (playing) controller.dispatch({ type: "pause" }, { source: "app" });
+    onOpenDetails();
+  };
 
   const ptt = usePushToTalkContext();
+  // The recording bubble belongs to a live recording; if push-to-talk has
+  // already finished without handing over (a missed key-up, a lost event),
+  // don't leave it on screen.
+  const staleListening = card.phase === "listening" && (!ptt || ptt.state === "idle");
+  useEffect(() => {
+    if (!staleListening) return;
+    const timer = setTimeout(onClose, STALE_LISTENING_MS);
+    return () => clearTimeout(timer);
+  }, [staleListening, onClose]);
+
   const voice =
     (card.phase === "thinking" && card.source === "voiceos") || (card.phase === "answer" && card.answer.source === "voiceos");
-  const question = card.phase === "listening" ? "" : card.question;
-  const status =
-    card.phase === "listening" ? "Listening…" : card.phase === "thinking" && !question ? "Got it. Transcribing…" : null;
+
+  const status: ReactNode =
+    audio.current === "speech" ? (
+      <span className="inline-flex items-center gap-1.5">
+        <Volume2 className="size-3.5" strokeWidth={2} aria-hidden />
+        Speaking…
+      </span>
+    ) : remaining !== null && countdownSec !== null ? (
+      <span className="inline-flex items-center gap-2">
+        <CountdownRing fraction={remaining / countdownSec} />
+        Resuming in {Math.ceil(remaining)} s
+      </span>
+    ) : null;
+
+  if (showDetails) {
+    const details = (
+      <DetailsCard
+        answer={card.answer}
+        question={card.question}
+        voice={voice}
+        targetLang={targetLang}
+        sourceLang={sourceLang}
+        placement={inlineSlot ? "inline" : "overlay"}
+        status={status}
+        onEngage={engage}
+        onCollapse={onCloseDetails}
+        onResume={onResume}
+        pronunciationPlaying={audio.current === "pronunciation"}
+        onPronunciation={() => {
+          engage();
+          audio.togglePronunciation();
+        }}
+      />
+    );
+    return inlineSlot ? createPortal(details, inlineSlot) : details;
+  }
 
   return (
-    <section
-      aria-label="Tutor answer"
-      aria-live="polite"
-      onPointerEnter={(event) => {
-        if (event.pointerType === "mouse") engage();
-      }}
-      onPointerDown={engage}
-      onFocus={engage}
-      className={cx(
-        "animate-rise-in flex flex-col overflow-hidden rounded-2xl bg-ink-900/95 text-left shadow-2xl ring-1 ring-white/10 backdrop-blur-md",
-        variant === "overlay"
-          ? "absolute bottom-[5.75rem] left-3 z-30 max-h-[calc(100%-7rem)] w-[min(25rem,calc(100%-1.5rem))] sm:bottom-[6.5rem] sm:left-5 sm:max-h-[calc(100%-8rem)]"
-          : "mx-4 mt-3 sm:mx-0",
+    <div className={cx("pointer-events-none absolute inset-x-0 z-30 flex justify-center px-3", AT_BUBBLE)} aria-live="polite">
+      {card.phase === "listening" && (
+        <Bubble key="listening" label="Recording your question">
+          <ListeningBubble level={ptt?.level ?? null} />
+        </Bubble>
       )}
-    >
-      <header className="flex items-start gap-2.5 px-4 pt-3.5 pb-2">
-        <span className="mt-0.5 shrink-0 rounded-full bg-white/[0.07] px-2 py-0.5 text-[10px] font-bold tracking-wider text-ink-300 uppercase">
-          {voice ? "VoiceOS" : "Tutor"}
-        </span>
-        <p className="line-clamp-2 min-w-0 flex-1 text-[13px] leading-snug text-ink-400">{status ?? (question ? `“${question}”` : "")}</p>
-        <button
-          type="button"
-          onClick={card.phase === "listening" ? () => ptt?.cancel() : onClose}
-          className="-mt-1 -mr-1.5 inline-flex size-7 shrink-0 items-center justify-center rounded-full text-ink-400 transition-colors duration-200 hover:bg-white/5 hover:text-ink-50"
-          aria-label="Close answer"
-        >
-          <X className="size-4" strokeWidth={2} />
-        </button>
-      </header>
-
-      <div className="scroll-quiet min-h-0 flex-1 overflow-y-auto px-4 pb-1">
-        {card.phase === "listening" && <ListeningBody level={ptt?.level ?? null} />}
-        {card.phase === "thinking" && <ThinkingBody />}
-        {card.phase === "failed" && <p className="pb-2 text-sm leading-relaxed text-danger">{card.message}</p>}
-        {card.phase === "answer" && (
-          <AnswerBody
-            answer={card.answer}
-            controller={controller}
-            targetLang={targetLang}
-            sourceLang={sourceLang}
-            pronunciationPlaying={audio.current === "pronunciation"}
-            onPronunciation={() => {
-              engage();
-              audio.togglePronunciation();
-            }}
-          />
-        )}
-      </div>
-
-      <footer className="flex items-center gap-2 border-t border-white/[0.06] px-4 py-2.5">
-        <div className="min-w-0 flex-1 text-xs text-ink-400">
-          {card.phase === "listening" && (
-            <span>
-              Let go of <kbd className="rounded bg-white/10 px-1 font-sans text-[10px] font-semibold text-ink-200">{PUSH_TO_TALK_LABEL}</kbd> to ask ·{" "}
-              <kbd className="rounded bg-white/10 px-1 font-sans text-[10px] font-semibold text-ink-200">Esc</kbd> to cancel
-            </span>
-          )}
-          {card.phase === "answer" && audio.current === "speech" && (
-            <span className="inline-flex items-center gap-1.5">
-              <Volume2 className="size-3.5" strokeWidth={2} aria-hidden />
-              Speaking…
-            </span>
-          )}
-          {remaining !== null && countdownSec !== null && (
-            <span className="inline-flex items-center gap-2">
-              <CountdownRing fraction={remaining / countdownSec} />
-              Resuming in {Math.ceil(remaining)} s
-            </span>
-          )}
-        </div>
-        {card.phase !== "listening" && (
+      {card.phase === "thinking" && (
+        <Bubble key="thinking" label="The tutor is thinking">
+          <ThinkingBubble question={card.question} />
+        </Bubble>
+      )}
+      {card.phase === "failed" && (
+        <Bubble key="failed" label="The tutor couldn't answer" wide>
+          <AlertCircle className="size-4 shrink-0 text-danger" strokeWidth={2} aria-hidden />
+          <p className="min-w-0 flex-1 text-[13px] leading-snug text-ink-100">{card.message}</p>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-full px-3 py-1.5 text-[13px] font-semibold text-ink-300 transition-colors duration-200 hover:bg-white/5 hover:text-ink-50"
+            className="-mr-1 inline-flex size-6 shrink-0 items-center justify-center rounded-full text-ink-400 transition-colors duration-200 hover:bg-white/10 hover:text-ink-50"
+            aria-label="Dismiss"
           >
-            Close
+            <X className="size-3.5" strokeWidth={2} />
           </button>
-        )}
-        {card.phase !== "thinking" && card.phase !== "listening" && (
-          <button
-            type="button"
-            onClick={onResume}
-            className="inline-flex items-center gap-1.5 rounded-full bg-ink-50 py-1.5 pr-3.5 pl-3 text-[13px] font-semibold text-ink-950 transition-colors duration-200 hover:bg-white"
-          >
-            <Play className="size-3.5 fill-current" strokeWidth={1.5} aria-hidden />
-            Resume
-          </button>
-        )}
-      </footer>
-    </section>
+        </Bubble>
+      )}
+      {card.phase === "answer" && (
+        <AnswerChip
+          answer={card.answer}
+          speaking={audio.current === "speech"}
+          countdown={remaining !== null && countdownSec !== null ? { remaining, total: countdownSec } : null}
+          showResume={!playing && countdownSec === null && audio.done}
+          onOpen={openDetails}
+          onResume={onResume}
+        />
+      )}
+    </div>
   );
 }
 
-/** Mic level bars while push-to-talk is recording. */
-function ListeningBody({ level }: { level: { current: number } | null }) {
+// ── Bubbles ────────────────────────────────────────────────────────────
+
+/**
+ * Where the bubble sits: bottom centre, just above the control bar, and
+ * lower when the controls hide. The details card grows from the same spot.
+ */
+const AT_BUBBLE =
+  "bottom-[5.25rem] transition-[bottom] duration-300 ease-soft sm:bottom-24 group-data-[controls=hidden]/chrome:bottom-4 sm:group-data-[controls=hidden]/chrome:bottom-8";
+
+const BUBBLE =
+  "animate-rise-in pointer-events-auto flex items-center bg-ink-950/85 shadow-[0_8px_30px_rgba(0,0,0,0.45)] ring-1 ring-white/10 backdrop-blur-xl";
+
+function Bubble({ children, label, wide = false }: { children: ReactNode; label: string; wide?: boolean }) {
+  return (
+    <div
+      role="status"
+      aria-label={label}
+      className={cx(BUBBLE, wide ? "max-w-[min(26rem,100%)] gap-2.5 rounded-2xl px-3.5 py-2.5" : "h-10 gap-2.5 rounded-full px-3.5")}
+    >
+      {children}
+    </div>
+  );
+}
+
+const WAVE_BARS = 13;
+/** Taller in the middle, like a voice. */
+const WAVE_WEIGHTS = Array.from({ length: WAVE_BARS }, (_, i) => {
+  const x = (i - (WAVE_BARS - 1) / 2) / ((WAVE_BARS - 1) / 2);
+  return 0.45 + 0.55 * Math.cos((x * Math.PI) / 2);
+});
+
+/** Recording: a live waveform from the mic level. */
+function ListeningBubble({ level }: { level: { current: number } | null }) {
   const bars = useRef<(HTMLSpanElement | null)[]>([]);
   useEffect(() => {
     let frame = 0;
-    const weights = [0.55, 0.85, 1, 0.8, 0.6];
-    const tick = () => {
+    let smooth = 0;
+    const tick = (t: number) => {
       const l = level?.current ?? 0;
+      smooth += (l - smooth) * 0.35;
       bars.current.forEach((bar, i) => {
-        if (bar) bar.style.transform = `scaleY(${Math.max(0.12, Math.min(1, l * weights[i]! * 1.6))})`;
+        if (!bar) return;
+        const wobble = 0.7 + 0.3 * Math.sin(t / 110 + i * 1.9);
+        bar.style.transform = `scaleY(${Math.max(0.14, Math.min(1, smooth * WAVE_WEIGHTS[i]! * wobble * 2.1))})`;
       });
       frame = requestAnimationFrame(tick);
     };
-    tick();
+    frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   }, [level]);
+
   return (
-    <div className="flex items-center gap-3 pt-1 pb-3" role="status">
-      <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-accent text-accent-ink">
-        <Mic className="size-[18px]" strokeWidth={2} aria-hidden />
+    <>
+      <span className="relative inline-flex size-5 shrink-0 items-center justify-center" aria-hidden>
+        <span className="absolute inset-0 animate-ping rounded-full bg-accent/30" />
+        <Mic className="relative size-3.5 text-accent" strokeWidth={2.25} />
       </span>
-      <div aria-hidden className="flex h-7 items-center gap-1">
-        {[0, 1, 2, 3, 4].map((i) => (
+      <span aria-hidden className="flex h-5 items-center gap-[3px]">
+        {WAVE_WEIGHTS.map((_, i) => (
           <span
             key={i}
             ref={(el) => {
               bars.current[i] = el;
             }}
-            className="h-full w-1 origin-center rounded-full bg-accent/80 transition-transform duration-75"
-            style={{ transform: "scaleY(0.12)" }}
+            className="h-full w-[3px] origin-center rounded-full bg-ink-50/90"
+            style={{ transform: "scaleY(0.14)" }}
           />
         ))}
-      </div>
-      <p className="text-sm text-ink-200">Ask about what you just heard</p>
-      <span className="sr-only">Listening. Let go to ask, or press Escape to cancel.</span>
+      </span>
+      <span className="hidden text-[11px] text-ink-500 sm:inline" aria-hidden>
+        <kbd className="font-sans font-semibold text-ink-400">Esc</kbd> to cancel
+      </span>
+      <span className="sr-only">Listening. Let go of {PUSH_TO_TALK_LABEL} to ask, or press Escape to cancel.</span>
+    </>
+  );
+}
+
+/** Sent: three dots, then the transcript once it's known. */
+function ThinkingBubble({ question }: { question: string }) {
+  return (
+    <>
+      <span aria-hidden className="flex items-center gap-1">
+        {[0, 1, 2].map((i) => (
+          <span key={i} className="animate-dot size-1.5 rounded-full bg-ink-50" style={{ animationDelay: `${i * 150}ms` }} />
+        ))}
+      </span>
+      <span className="max-w-[min(18rem,60vw)] truncate text-[13px] text-ink-300">{question ? `“${question}”` : "Thinking…"}</span>
+    </>
+  );
+}
+
+interface AnswerChipProps {
+  answer: TutorAnswer;
+  speaking: boolean;
+  countdown: { remaining: number; total: number } | null;
+  showResume: boolean;
+  onOpen: () => void;
+  onResume: () => void;
+}
+
+const canHover = typeof window !== "undefined" && window.matchMedia?.("(hover: hover)").matches;
+
+/** The answer while it's spoken: a small handle that opens the details. */
+function AnswerChip({ answer, speaking, countdown, showResume, onOpen, onResume }: AnswerChipProps) {
+  return (
+    <div className={cx(BUBBLE, "h-10 gap-1 rounded-full p-1")}>
+      <button
+        type="button"
+        onClick={onOpen}
+        className="group/chip flex h-full items-center gap-2 rounded-full pr-3 pl-2.5 transition-colors duration-200 hover:bg-white/[0.08]"
+        aria-label={`Show the full answer: ${answer.title}`}
+      >
+        <span className="inline-flex size-5 shrink-0 items-center justify-center" aria-hidden>
+          {speaking ? <SpeakingBars /> : countdown ? <CountdownRing fraction={countdown.remaining / countdown.total} /> : <TutorDot />}
+        </span>
+        <span className="text-[13px] font-medium whitespace-nowrap text-ink-100">{canHover ? "Click for details" : "Tap for details"}</span>
+        <ChevronUp
+          className="size-3.5 text-ink-400 transition-transform duration-200 group-hover/chip:-translate-y-0.5 group-hover/chip:text-ink-50"
+          strokeWidth={2.25}
+          aria-hidden
+        />
+      </button>
+      {showResume && (
+        <button
+          type="button"
+          onClick={onResume}
+          className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-ink-50 text-ink-950 transition-colors duration-200 hover:bg-white"
+          aria-label="Resume video"
+        >
+          <Play className="ml-0.5 size-3.5 fill-current" strokeWidth={1.5} />
+        </button>
+      )}
+      <span className="sr-only">{speaking ? "The tutor is answering out loud." : countdown ? `Resuming in ${Math.ceil(countdown.remaining)} seconds.` : ""}</span>
     </div>
   );
 }
 
-function ThinkingBody() {
+function SpeakingBars() {
   return (
-    <div className="pb-3" role="status">
-      <span className="sr-only">The tutor is thinking…</span>
-      <div aria-hidden className="flex flex-col gap-2 pt-1">
-        <div className="h-4 w-2/3 animate-pulse rounded bg-white/[0.08]" />
-        <div className="h-3 w-full animate-pulse rounded bg-white/[0.05] [animation-delay:150ms]" />
-        <div className="h-3 w-5/6 animate-pulse rounded bg-white/[0.05] [animation-delay:300ms]" />
+    <span className="flex h-3.5 items-center gap-[2px]">
+      {[0, 1, 2, 3].map((i) => (
+        <span key={i} className="animate-eq h-full w-[2.5px] rounded-full bg-accent" style={{ animationDelay: `${[0, 300, 150, 450][i]}ms` }} />
+      ))}
+    </span>
+  );
+}
+
+function TutorDot() {
+  return <span className="size-2 rounded-full bg-accent" />;
+}
+
+// ── Details ────────────────────────────────────────────────────────────
+
+interface DetailsCardProps {
+  answer: TutorAnswer;
+  question: string;
+  voice: boolean;
+  targetLang: string;
+  sourceLang: string;
+  placement: "overlay" | "inline";
+  status: ReactNode;
+  onEngage: () => void;
+  onCollapse: () => void;
+  onResume: () => void;
+  pronunciationPlaying: boolean;
+  onPronunciation: () => void;
+}
+
+function DetailsCard({
+  answer,
+  question,
+  voice,
+  targetLang,
+  sourceLang,
+  placement,
+  status,
+  onEngage,
+  onCollapse,
+  onResume,
+  pronunciationPlaying,
+  onPronunciation,
+}: DetailsCardProps) {
+  const overlay = placement === "overlay";
+  return (
+    <section
+      aria-label="Tutor answer"
+      onPointerEnter={(event) => {
+        if (event.pointerType === "mouse") onEngage();
+      }}
+      onPointerDown={onEngage}
+      onFocus={onEngage}
+      className={cx(
+        "flex flex-col overflow-hidden rounded-2xl bg-ink-900/95 text-left shadow-2xl ring-1 ring-white/10 backdrop-blur-xl",
+        overlay
+          ? cx(
+              "animate-expand-from-pill absolute left-1/2 z-30 max-h-[calc(100%-6.5rem)] w-[min(27rem,calc(100%-1.5rem))] -translate-x-1/2 sm:max-h-[calc(100%-7.5rem)]",
+              AT_BUBBLE,
+            )
+          : "animate-rise-in mx-4 mt-3 sm:mx-0",
+      )}
+    >
+      <header className={cx("flex items-start gap-3 px-5 pt-4 pb-3", overlay && "animate-fade-in-late")}>
+        <div className="min-w-0 flex-1">
+          <p className="text-[11px] font-semibold tracking-[0.08em] text-ink-500 uppercase">{voice ? "VoiceOS · You asked" : "You asked"}</p>
+          <p className="mt-0.5 line-clamp-2 text-[13px] leading-snug text-ink-300">{question ? `“${question}”` : "About this moment"}</p>
+        </div>
+        <button
+          type="button"
+          onClick={onCollapse}
+          className="-mt-0.5 -mr-1.5 inline-flex size-7 shrink-0 items-center justify-center rounded-full text-ink-400 transition-colors duration-200 hover:bg-white/5 hover:text-ink-50"
+          aria-label="Hide details"
+          title="Hide details"
+        >
+          <ChevronDown className="size-4" strokeWidth={2} />
+        </button>
+      </header>
+
+      <div className={cx("scroll-quiet min-h-0 flex-1 overflow-y-auto px-5 pb-4", overlay && "animate-fade-in-late")}>
+        <AnswerBody
+          answer={answer}
+          targetLang={targetLang}
+          sourceLang={sourceLang}
+          pronunciationPlaying={pronunciationPlaying}
+          onPronunciation={onPronunciation}
+        />
       </div>
-      <p aria-hidden className="mt-3 text-xs text-ink-500">
-        Thinking about this moment…
-      </p>
-    </div>
+
+      <footer className="flex items-center gap-3 border-t border-white/[0.06] px-5 py-3">
+        <div className="min-w-0 flex-1 text-xs text-ink-400">{status}</div>
+        <button
+          type="button"
+          onClick={onResume}
+          className="inline-flex items-center gap-1.5 rounded-full bg-ink-50 py-1.5 pr-3.5 pl-3 text-[13px] font-semibold text-ink-950 transition-colors duration-200 hover:bg-white"
+        >
+          <Play className="size-3.5 fill-current" strokeWidth={1.5} aria-hidden />
+          Resume
+        </button>
+      </footer>
+    </section>
   );
 }
 
 interface AnswerBodyProps {
   answer: TutorAnswer;
-  controller: PlayerController;
   targetLang: string;
   sourceLang: string;
   pronunciationPlaying: boolean;
   onPronunciation: () => void;
 }
 
-/** Title, explanation, the line, terms and pronunciation. Shared by the card and the Tutor tab. */
-export function AnswerBody({ answer, controller, targetLang, sourceLang, pronunciationPlaying, onPronunciation }: AnswerBodyProps) {
-  return (
-    <div className="flex flex-col gap-3 pb-3">
-      <div>
-        <h3 className="font-display text-lg leading-snug font-normal text-ink-50">{answer.title}</h3>
-        {answer.body && <p className="mt-1 text-sm leading-relaxed whitespace-pre-line text-ink-200">{answer.body}</p>}
-      </div>
+/** The title is the line, or a piece of it. */
+const titleRepeatsLine = (title: string, line: string) => {
+  const n = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  return n(line).includes(n(title));
+};
 
-      {answer.line && (
-        <div className="flex items-start gap-3 rounded-xl bg-white/[0.04] px-3 py-2.5 ring-1 ring-white/[0.05]">
-          <div className="min-w-0 flex-1">
-            <p lang={targetLang} className="text-[15px] leading-snug font-medium text-ink-50">
-              {answer.line.text}
-            </p>
-            <p lang={sourceLang} className="mt-0.5 text-[13px] leading-snug text-ink-400">
-              {answer.line.translation}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => controller.dispatch({ type: "replaySegment", segmentId: answer.line!.segmentId }, { source: "app" })}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold text-ink-200 ring-1 ring-white/10 transition-colors duration-200 hover:bg-white/5 hover:text-ink-50"
-          >
-            <RotateCcw className="size-3.5" strokeWidth={2} aria-hidden />
-            Replay line
-          </button>
-        </div>
+/** The line, the explanation, key words and pronunciation. Shared by the card and the Tutor tab. */
+export function AnswerBody({ answer, targetLang, sourceLang, pronunciationPlaying, onPronunciation }: AnswerBodyProps) {
+  const { line } = answer;
+  // The title is often just the line again; the line block already says it.
+  const showTitle = !!answer.title && !(line && titleRepeatsLine(answer.title, line.text));
+
+  return (
+    <div className="flex flex-col gap-4">
+      {showTitle && <h3 className="font-display text-[19px] leading-snug font-normal text-ink-50">{answer.title}</h3>}
+
+      {line && (
+        <figure className="relative rounded-xl bg-white/[0.035] py-3 pr-4 pl-4 ring-1 ring-white/[0.06]">
+          <span aria-hidden className="absolute top-3 bottom-3 left-0 w-[3px] rounded-r-full bg-accent" />
+          <blockquote lang={targetLang} className="font-display text-[18px] leading-snug text-ink-50">
+            {line.text}
+          </blockquote>
+          {line.translation && (
+            <figcaption lang={sourceLang} className="mt-1 text-[13px] leading-snug text-ink-400">
+              {line.translation}
+            </figcaption>
+          )}
+        </figure>
       )}
 
+      {answer.body && <p className="text-[14px] leading-[1.6] whitespace-pre-line text-ink-200">{answer.body}</p>}
+
       {answer.terms.length > 0 && (
-        <dl className="flex flex-col gap-1.5">
-          {answer.terms.map((t) => (
-            <div key={t.term} className="text-sm leading-snug">
-              <dt lang={targetLang} className="inline font-semibold text-accent">
-                {t.term}
-              </dt>
-              <dd className="inline text-ink-200">
-                {" "}
-                — {t.meaning}
-                {t.note && <span className="block text-[13px] text-ink-400">{t.note}</span>}
-              </dd>
-            </div>
-          ))}
-        </dl>
+        <section aria-label="Key words">
+          <h4 className="mb-2 text-[11px] font-semibold tracking-[0.08em] text-ink-500 uppercase">Key words</h4>
+          <dl className="divide-y divide-white/[0.06] rounded-xl ring-1 ring-white/[0.06]">
+            {answer.terms.map((t) => (
+              <div key={t.term} className="flex items-baseline gap-4 px-3.5 py-2.5">
+                <div className="min-w-0 flex-1">
+                  <dt lang={targetLang} className="text-[14px] font-semibold text-accent">
+                    {t.term}
+                  </dt>
+                  {t.note && <p className="mt-0.5 text-[12px] leading-snug text-ink-500">{t.note}</p>}
+                </div>
+                <dd className="max-w-[60%] text-right text-[14px] leading-snug text-ink-100">{t.meaning}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
       )}
 
       {answer.pronunciation && (
@@ -284,7 +511,7 @@ export function AnswerBody({ answer, controller, targetLang, sourceLang, pronunc
           type="button"
           onClick={onPronunciation}
           aria-pressed={pronunciationPlaying}
-          className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left ring-1 ring-white/10 transition-colors duration-200 hover:bg-white/[0.04]"
+          className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left ring-1 ring-white/10 transition-colors duration-200 hover:bg-white/[0.04]"
         >
           <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-accent text-accent-ink">
             {pronunciationPlaying ? (
@@ -294,7 +521,7 @@ export function AnswerBody({ answer, controller, targetLang, sourceLang, pronunc
             )}
           </span>
           <span className="min-w-0">
-            <span className="block text-[11px] font-semibold tracking-wider text-ink-400 uppercase">Hear it slowly</span>
+            <span className="block text-[11px] font-semibold tracking-[0.08em] text-ink-400 uppercase">Hear it slowly</span>
             <span lang={targetLang} className="block truncate text-sm font-medium text-ink-50">
               {answer.pronunciation.text}
             </span>

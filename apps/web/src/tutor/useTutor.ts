@@ -28,6 +28,15 @@ export type TutorCard =
 
 export interface Tutor {
   card: TutorCard | null;
+  /**
+   * The full answer is showing. Answers are spoken with only a small chip on
+   * screen; the viewer opens the details from it. Answers with nothing to
+   * play (no speech) open straight away.
+   */
+  detailsOpen: boolean;
+  openDetails: () => void;
+  /** Folds the details back into the bubble. */
+  closeDetails: () => void;
   /** Answers in this session, newest first. */
   history: TutorAnswer[];
   /** A question is waiting for its answer. */
@@ -56,14 +65,18 @@ const isVoiceThread = (card: TutorCard | null) => !!card && card.thread.startsWi
 
 export function useTutor(controller: PlayerController | null, sessionId: string | null, onAnswered?: () => void): Tutor {
   const [card, setCardState] = useState<TutorCard | null>(null);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [history, setHistory] = useState<TutorAnswer[]>([]);
   const [asking, setAsking] = useState(false);
 
   // Read synchronously by handlers that can run back to back (live frame + HTTP response).
   const cardRef = useRef<TutorCard | null>(null);
-  const setCard = useCallback((next: TutorCard | null) => {
+  const setCard = useCallback((next: TutorCard | null, opts?: { details?: boolean }) => {
+    const prev = cardRef.current;
     cardRef.current = next;
     setCardState(next);
+    if (!next || next.thread !== prev?.thread) setDetailsOpen(opts?.details ?? false);
+    else if (opts?.details !== undefined) setDetailsOpen(opts.details);
   }, []);
   const seenAnswers = useRef(new Set<string>());
   const answeredAt = useRef(new Map<string, number>());
@@ -132,7 +145,7 @@ export function useTutor(controller: PlayerController | null, sessionId: string 
         question: answer.question,
         answer,
         autoResume,
-      });
+      }, { details: !answer.speechUrl });
     },
     [wasWatching, setCard],
   );
@@ -232,5 +245,8 @@ export function useTutor(controller: PlayerController | null, sessionId: string 
     controller?.dispatch({ type: "play" }, { source: "app" });
   }, [controller, setCard]);
 
-  return { card, history, asking, listen, stopListening, askAudio, handleCommand, close, resume };
+  const openDetails = useCallback(() => setDetailsOpen(true), []);
+  const closeDetails = useCallback(() => setDetailsOpen(false), []);
+
+  return { card, detailsOpen, openDetails, closeDetails, history, asking, listen, stopListening, askAudio, handleCommand, close, resume };
 }
