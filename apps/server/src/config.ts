@@ -31,7 +31,7 @@ export const config = {
   isProduction: process.env.NODE_ENV === "production",
   dataDir,
   webDistDir: path.join(REPO_ROOT, "apps/web/dist"),
-  maxVideoSeconds: num("MAX_VIDEO_SECONDS", 600),
+  maxVideoSeconds: num("MAX_VIDEO_SECONDS", 900),
   maxUploadMb: num("MAX_UPLOAD_MB", 500),
   jobConcurrency: num("JOB_CONCURRENCY", 2),
   separation: str("SEPARATION", "auto") as "auto" | "demucs" | "off",
