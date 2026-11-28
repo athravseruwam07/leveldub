@@ -31,8 +31,10 @@ interface AnswerCardProps {
 /** Pause after the spoken answer ends before playback resumes, in seconds. */
 const AFTER_AUDIO_SEC = 3;
 const MIN_READ_SEC = 2;
-/** How long a bubble stays once the video is playing again. */
+/** An answer that arrives while the video is already playing stays this long. */
 const CHIP_LINGER_MS = 5000;
+/** An answer chip left on a paused video (no auto-resume) clears itself after this. */
+const CHIP_IDLE_MS = 8000;
 /** A question still unanswered after this long is given up on (it still lands in the Tutor tab if it arrives). */
 const THINKING_TIMEOUT_MS = 40_000;
 /** Recording ended but the recording bubble is still up: tidy it away after this. */
@@ -84,24 +86,31 @@ export function AnswerCard({ card, controller, detailsOpen, onOpenDetails, onClo
         ? AFTER_AUDIO_SEC
         : Math.max(MIN_READ_SEC, card.answer.resumeAfterSec || 0)
       : null;
-  // With the details open, resuming also puts them away. The chip stays a
-  // little longer so the answer can still be opened.
-  const remaining = useCountdown(countdownSec, () => {
-    if (showDetails) onResume();
-    else controller.dispatch({ type: "play" }, { source: "app" });
-  });
+  // Resuming puts the answer away; it stays in the Tutor tab.
+  const remaining = useCountdown(countdownSec, onResume);
+
+  // The video starting again (keyboard, controls) ends the chip too.
+  const wasPlaying = useRef(playing);
+  useEffect(() => {
+    const started = playing && !wasPlaying.current;
+    wasPlaying.current = playing;
+    if (started && card.phase === "answer" && !showDetails) onClose();
+  }, [playing, card.phase, showDetails, onClose]);
 
   // A bubble never outstays its welcome: it leaves a few seconds after the
   // video is going again, an error leaves by itself, and a question that
   // never gets an answer is given up on.
+  const idleChip = card.phase === "answer" && !showDetails && !playing && audio.done && countdownSec === null;
   const lingerMs =
     card.phase === "failed"
       ? ERROR_LINGER_MS
       : card.phase !== "listening" && !showDetails && playing
         ? CHIP_LINGER_MS
-        : card.phase === "thinking"
-          ? THINKING_TIMEOUT_MS
-          : null;
+        : idleChip
+          ? CHIP_IDLE_MS
+          : card.phase === "thinking"
+            ? THINKING_TIMEOUT_MS
+            : null;
   useEffect(() => {
     if (lingerMs === null) return;
     const timer = setTimeout(onClose, lingerMs);
