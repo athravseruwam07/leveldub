@@ -1,34 +1,86 @@
 {
   "schemaVersion": 1,
   "id": "dev.leveldub",
-  "version": "0.1.0",
-  "name": "leveldub",
-  "summary": "Starter VoiceOS integration for leveldub: check the connection and roll dice by voice.",
-  "description": "A starter integration. Say \"is leveldub connected?\" or \"roll two dice with leveldub\". Replace these tools with real ones as leveldub grows.",
-  "categories": ["Developer Tools"],
+  "version": "0.2.0",
+  "name": "LevelDub",
+  "summary": "Control your LevelDub language-learning video by voice and ask the tutor about what you just heard.",
+  "description": "While a video is open in LevelDub (the Spanish-learning video player on this computer), say things like \"pause\", \"say that again\", \"say that slower\", \"go back ten seconds\", \"hide English subtitles\", \"make it easier\", or ask \"what did he just say?\", \"what does that word mean?\", \"how do I pronounce that?\". The video pauses, an answer card appears, and the tutor's answer is spoken.",
+  "categories": ["Education", "Productivity"],
   "supportedPlatforms": ["darwin"],
-  "publisher": { "id": "leveldub", "name": "leveldub" },
-  "runtime": { "kind": "local-mcp", "command": "bun", "args": ["leveldub.ts"] },
+  "publisher": { "id": "leveldub", "name": "LevelDub" },
+  "runtime": { "kind": "local-mcp", "command": "node", "args": ["leveldub.ts"] },
   "auth": { "kind": "none" },
-  "asr": { "vocabulary": ["leveldub"] },
+  "permissions": [{ "kind": "network", "domains": ["localhost", "127.0.0.1"] }],
+  "asr": { "vocabulary": ["LevelDub", "subtitles", "Spanish", "A1", "A2", "B1", "B2", "C1", "C2"] },
   "tools": [
     {
-      "name": "leveldub_ping",
-      "title": "Check leveldub",
-      "description": "Checks that the leveldub integration is running and reports its version and the current time. Use when the user asks whether leveldub is connected, working, or alive, e.g. \"is leveldub connected?\" or \"ping leveldub\".",
-      "inputSchema": { "type": "object", "properties": {} }
-    },
-    {
-      "name": "leveldub_roll_dice",
-      "title": "Roll dice",
-      "description": "Rolls dice and returns each roll and the total. Use when the user asks leveldub to roll dice, e.g. \"roll a die with leveldub\" or \"leveldub, roll three twenty-sided dice\".",
+      "name": "leveldub_ask_tutor",
+      "title": "Ask the tutor",
+      "description": "Answers a question about the moment the user is watching in LevelDub: what someone just said, what a word or phrase means, why a sentence is built that way, an English explanation, or how to pronounce something. Pauses the video and shows an answer card. Use whenever the user asks any question about the video's dialogue or language while a LevelDub video is open, e.g. \"what did he just say?\", \"what does 'madrugar' mean?\", \"why is it 'fuera'?\", \"explain that in English\", \"how do I pronounce that?\". Speak the returned 'say' text to the user.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "count": { "type": "integer", "minimum": 1, "maximum": 20, "description": "How many dice. Default 1." },
-          "sides": { "type": "integer", "minimum": 2, "maximum": 1000, "description": "Sides per die. Default 6." }
+          "question": { "type": "string", "description": "The user's question, as they said it." }
+        },
+        "required": ["question"]
+      }
+    },
+    {
+      "name": "leveldub_playback",
+      "title": "Control playback",
+      "description": "Controls the video playing in LevelDub. Use when the user, while watching a LevelDub video, says: pause / stop (pause), continue / play / resume (resume), say that again / repeat that (replay_line), say that slower / slower please (replay_slower), go back N seconds / rewind (rewind), skip ahead N seconds (skip_forward), previous line, next line, slow down the video (slow_down), normal speed (normal_speed).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["pause", "resume", "replay_line", "replay_slower", "rewind", "skip_forward", "previous_line", "next_line", "slow_down", "normal_speed"]
+          },
+          "seconds": { "type": "integer", "minimum": 1, "maximum": 120, "description": "For rewind / skip_forward. Default 10." }
+        },
+        "required": ["action"]
+      }
+    },
+    {
+      "name": "leveldub_subtitles",
+      "title": "Show or hide subtitles",
+      "description": "Shows or hides the Spanish and/or English subtitles in LevelDub. Use when the user says e.g. \"hide English subtitles\", \"show the Spanish subtitles\", \"turn off subtitles\" (both).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "language": { "type": "string", "enum": ["spanish", "english", "both"] },
+          "show": { "type": "boolean" }
+        },
+        "required": ["language", "show"]
+      }
+    },
+    {
+      "name": "leveldub_audio",
+      "title": "Switch audio language",
+      "description": "Switches LevelDub between the Spanish dub and the original English audio. Use when the user says e.g. \"play it in English\", \"original audio\", \"back to Spanish\".",
+      "inputSchema": {
+        "type": "object",
+        "properties": { "language": { "type": "string", "enum": ["spanish", "english"] } },
+        "required": ["language"]
+      }
+    },
+    {
+      "name": "leveldub_difficulty",
+      "title": "Change difficulty",
+      "description": "Changes the Spanish level of the LevelDub video without restarting it. Use when the user says \"make it easier\", \"make it harder\", \"too hard\", or names a level like \"switch to A2\".",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "change": { "type": "string", "enum": ["easier", "harder"], "description": "Omit when a level is named." },
+          "level": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1", "C2"], "description": "A specific level, when named." }
         }
       }
+    },
+    {
+      "name": "leveldub_now_playing",
+      "title": "What's playing",
+      "description": "Says which video is open in LevelDub, the level, and where playback is. Use when the user asks \"what am I watching?\", \"what level is this?\", or before other LevelDub actions if unsure a video is open.",
+      "inputSchema": { "type": "object", "properties": {} }
     }
   ]
 }

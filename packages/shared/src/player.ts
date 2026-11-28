@@ -19,7 +19,8 @@ export type PlayerAction =
   | { type: "setAudioMode"; mode: AudioMode }
   | { type: "setSubtitleVisible"; slot: SubtitleLanguageSlot; visible: boolean }
   | { type: "toggleSubtitle"; slot: SubtitleLanguageSlot }
-  | { type: "replaySegment"; segmentId?: string }
+  /** Replay a line (default: the active one); `rate` < 1 plays it slower, then restores the previous speed. */
+  | { type: "replaySegment"; segmentId?: string; rate?: number }
   | { type: "seekToSegment"; segmentId: string }
   | { type: "previousSegment" }
   | { type: "nextSegment" }

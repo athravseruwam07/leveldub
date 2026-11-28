@@ -144,6 +144,30 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (video_id, speaker)
   );
   `,
+  `
+  CREATE TABLE tutor_answers (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES learning_sessions(id) ON DELETE CASCADE,
+    track_id TEXT NOT NULL,
+    segment_id TEXT,
+    answer_json TEXT NOT NULL,
+    speech_path TEXT,
+    pronunciation_path TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX tutor_answers_by_session ON tutor_answers(session_id, created_at);
+
+  CREATE TABLE quizzes (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES learning_sessions(id) ON DELETE CASCADE,
+    track_id TEXT NOT NULL,
+    level TEXT NOT NULL,
+    quiz_json TEXT NOT NULL,
+    result_json TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX quizzes_by_session ON quizzes(session_id, created_at);
+  `,
 ];
 
 let db: DatabaseSync | null = null;

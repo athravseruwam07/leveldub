@@ -25,8 +25,10 @@ type FrameCallbackVideo = HTMLVideoElement & {
 
 export interface MediaSyncOptions {
   video: HTMLVideoElement;
-  /** Null when the track has no dubbed audio. */
+  /** The element that plays the dub. Its source is managed here. */
   audio: HTMLAudioElement | null;
+  /** Dubbed audio for the current track; null when the track has none. */
+  audioUrl: string | null;
   mode: AudioMode;
   /** Fired every rendered frame while playing (and on time updates otherwise). */
   onTick: (time: number) => void;
@@ -38,7 +40,10 @@ export interface MediaSyncOptions {
 
 export class MediaSync {
   private readonly video: FrameCallbackVideo;
-  private readonly audio: HTMLAudioElement | null;
+  /** The physical audio element (listeners stay bound to it across tracks). */
+  private readonly audioEl: HTMLAudioElement | null;
+  /** `audioEl` while it has a dub source loaded, otherwise null. */
+  private audio: HTMLAudioElement | null;
   private readonly opts: MediaSyncOptions;
   private mode: AudioMode;
   private volume = 1;
@@ -58,6 +63,8 @@ export class MediaSync {
   private seekLead = 0;
   /** The next drift check should update `seekLead`. */
   private measureLead = false;
+  /** A new source was set; align it to the video once its metadata loads. */
+  private pendingSourceAlign = false;
   private frameHandle: number | null = null;
   private frameIsVideoCallback = false;
   private readonly cleanups: Array<() => void> = [];
@@ -66,11 +73,13 @@ export class MediaSync {
   constructor(opts: MediaSyncOptions) {
     this.opts = opts;
     this.video = opts.video;
-    this.audio = opts.audio;
-    this.mode = opts.audio ? opts.mode : "original";
+    this.audioEl = opts.audio;
+    this.audio = opts.audio && opts.audioUrl ? opts.audio : null;
+    if (this.audio && opts.audioUrl) this.audio.src = opts.audioUrl;
+    this.mode = this.audio ? opts.mode : "original";
 
     setPreservesPitch(this.video);
-    if (this.audio) setPreservesPitch(this.audio);
+    if (this.audioEl) setPreservesPitch(this.audioEl);
 
     this.bindVideo();
     this.bindAudio();
@@ -121,7 +130,10 @@ export class MediaSync {
 
   setRate(rate: number): void {
     this.video.playbackRate = rate;
-    if (this.audio) this.audio.playbackRate = rate;
+    if (this.audioEl) {
+      this.audioEl.defaultPlaybackRate = rate;
+      this.audioEl.playbackRate = rate;
+    }
   }
 
   setVolume(volume: number, muted: boolean): void {
@@ -142,12 +154,53 @@ export class MediaSync {
     }
   }
 
+  /**
+   * Swaps the dubbed audio for another track of the same video (same
+   * timeline) without touching the video element. While playing, the video
+   * is held briefly until the new audio can play at the same position.
+   */
+  setAudioSource(url: string | null): void {
+    const el = this.audioEl;
+    if (!el || this.destroyed) return;
+    el.pause();
+    if (!url) {
+      this.audio = null;
+      this.mode = "original";
+      el.removeAttribute("src");
+      el.load();
+      this.releaseHold();
+      this.applyAudibility();
+      return;
+    }
+    this.audio = el;
+    const time = this.video.currentTime;
+    const holdVideo = this.intent && this.isDubbed() && !this.video.paused;
+    if (holdVideo) {
+      this.holdingForAudio = true;
+      this.setBuffering(true);
+      this.video.pause();
+    }
+    el.defaultPlaybackRate = this.video.playbackRate;
+    el.src = url;
+    // Setting the position before metadata arrives sets the start position;
+    // it is re-applied on loadedmetadata in case the browser ignored it.
+    try {
+      el.currentTime = time;
+    } catch {
+      // Not seekable yet.
+    }
+    el.playbackRate = this.video.playbackRate;
+    this.pendingSourceAlign = true;
+    this.lastResyncAt = performance.now();
+    this.applyAudibility();
+  }
+
   destroy(): void {
     this.destroyed = true;
     this.stopFrameLoop();
     for (const cleanup of this.cleanups.splice(0)) cleanup();
     this.video.pause();
-    this.audio?.pause();
+    this.audioEl?.pause();
   }
 
   // ── Internals ────────────────────────────────────────────────────────
@@ -163,7 +216,7 @@ export class MediaSync {
       this.audio.volume = this.volume;
       this.audio.muted = this.muted;
     } else {
-      this.audio?.pause();
+      this.audioEl?.pause();
       this.video.volume = this.volume;
       this.video.muted = this.muted;
     }
@@ -291,7 +344,7 @@ export class MediaSync {
     });
 
     this.on(video, "ratechange", () => {
-      if (this.audio) this.audio.playbackRate = video.playbackRate;
+      if (this.audioEl) this.audioEl.playbackRate = video.playbackRate;
     });
 
     this.on(video, "timeupdate", () => {
@@ -311,11 +364,19 @@ export class MediaSync {
   }
 
   private bindAudio(): void {
-    const audio = this.audio;
+    const audio = this.audioEl;
     if (!audio) return;
+    /** True while this element is the active dub source. */
+    const active = () => this.audio === audio;
+
+    this.on(audio, "loadedmetadata", () => {
+      if (!active() || !this.pendingSourceAlign) return;
+      this.pendingSourceAlign = false;
+      if (Math.abs(audio.currentTime - this.video.currentTime) > 0.05) this.setAudioTime(this.video.currentTime);
+    });
 
     this.on(audio, "waiting", () => {
-      if (!this.isDubbed() || !this.intent || this.video.seeking) return;
+      if (!active() || !this.isDubbed() || !this.intent || this.video.seeking) return;
       // A brief wait caused by our own resync seek isn't a stall worth holding for.
       if (audio.seeking || performance.now() - this.lastResyncAt < RESYNC_COOLDOWN_MS) return;
       // Audio stalled: hold the video so speech doesn't fall behind.
@@ -325,7 +386,7 @@ export class MediaSync {
     });
 
     const resumeIfHeld = () => {
-      if (!this.holdingForAudio) return;
+      if (!active() || !this.holdingForAudio) return;
       if (audio.readyState < HAVE_FUTURE_DATA) return;
       this.holdingForAudio = false;
       if (this.intent && this.isDubbed()) {
@@ -340,9 +401,22 @@ export class MediaSync {
     this.on(audio, "canplay", resumeIfHeld);
     this.on(audio, "canplaythrough", resumeIfHeld);
 
+    // A broken source must never leave the video held.
+    this.on(audio, "error", () => {
+      if (active()) this.releaseHold();
+    });
+
     this.on(audio, "ratechange", () => {
       if (audio.playbackRate !== this.video.playbackRate) audio.playbackRate = this.video.playbackRate;
     });
+  }
+
+  /** Ends an audio hold and lets the video continue on its own. */
+  private releaseHold(): void {
+    if (!this.holdingForAudio) return;
+    this.holdingForAudio = false;
+    this.setBuffering(false);
+    if (this.intent) this.playElement(this.video, true);
   }
 
   /** Hard resync when the audio drifts past tolerance; never during seeks. */

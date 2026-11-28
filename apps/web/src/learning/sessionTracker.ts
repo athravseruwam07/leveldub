@@ -20,6 +20,8 @@ const MAX_BATCH = 100;
 export interface SessionTrackerOptions {
   trackId: string;
   controller: PlayerController;
+  /** Called once the server has created the learning session. */
+  onSession?: (session: LearningSession) => void;
 }
 
 export class SessionTracker {
@@ -33,7 +35,7 @@ export class SessionTracker {
   private readonly unsubscribers: Array<() => void> = [];
   private destroyed = false;
 
-  constructor({ trackId, controller }: SessionTrackerOptions) {
+  constructor({ trackId, controller, onSession }: SessionTrackerOptions) {
     this.controller = controller;
     this.prev = controller.getState();
 
@@ -59,6 +61,7 @@ export class SessionTracker {
           return;
         }
         this.session = session;
+        onSession?.(session);
         void this.flush();
       })
       .catch(() => {
@@ -70,6 +73,15 @@ export class SessionTracker {
 
   get sessionId(): string | null {
     return this.session?.id ?? null;
+  }
+
+  /**
+   * Records an event the controller can't observe (e.g. a recommendation
+   * being shown). Uses the current playback position and line.
+   */
+  track(type: LearningEventType, payload?: Record<string, unknown>): void {
+    const state = this.controller.getState();
+    this.record(type, state.currentTime, payload);
   }
 
   destroy(): void {
@@ -97,7 +109,10 @@ export class SessionTracker {
     } else if (state.ended && !prev.ended) {
       this.record("video_completed", state.currentTime);
     }
-    if (state.rate !== prev.rate) this.record("rate_changed", state.currentTime, { rate: state.rate });
+    // A slow replay's temporary speed is recorded with the replay, not as a speed change.
+    if (state.rate !== prev.rate && !state.temporaryRate && !prev.temporaryRate) {
+      this.record("rate_changed", state.currentTime, { rate: state.rate });
+    }
     if (state.audioMode !== prev.audioMode) this.record("audio_mode_changed", state.currentTime, { mode: state.audioMode });
     for (const slot of ["target", "source"] as const) {
       if (state.subtitles[slot] !== prev.subtitles[slot]) {
@@ -111,7 +126,8 @@ export class SessionTracker {
       if (Math.abs(event.to - event.from) < 0.25) return;
       this.record("seek", event.to, { from: round(event.from), to: round(event.to) }, event.segmentId);
     } else if (event.type === "segmentReplayed") {
-      this.record("segment_replayed", this.controller.getState().currentTime, {}, event.segmentId);
+      const payload = event.rate !== undefined ? { rate: event.rate } : {};
+      this.record("segment_replayed", this.controller.getState().currentTime, payload, event.segmentId);
     }
   }
 

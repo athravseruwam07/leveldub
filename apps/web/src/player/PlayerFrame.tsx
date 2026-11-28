@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type RefObject } from "react";
-import { LoaderCircle, Play, RotateCcw } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
+import { ListChecks, LoaderCircle, Play, RotateCcw } from "lucide-react";
 import type { PlaybackManifest } from "@leveldub/shared";
 import { Controls, type LanguageLabels } from "./Controls";
 import { PlayerProvider, usePlayerState } from "./context";
@@ -25,14 +25,20 @@ interface PlayerFrameProps {
   labels: LanguageLabels;
   refs: PlayerElementRefs;
   controller: PlayerController | null;
+  /** Extra layers inside the player (they stay visible in fullscreen), e.g. the tutor card. */
+  overlay?: ReactNode;
+  /** Offered on the end screen; null hides the quiz option. */
+  onQuiz?: (() => void) | null;
+  /** Hide subtitles while paused (e.g. a tutor card already shows the line). */
+  quietSubtitles?: boolean;
 }
 
 /**
  * The video surface: media elements, subtitle overlay and control bar. The
  * container is what goes fullscreen, so overlays stay visible there.
  */
-export function PlayerFrame({ manifest, timelines, labels, refs, controller }: PlayerFrameProps) {
-  const { video, track } = manifest;
+export function PlayerFrame({ manifest, timelines, labels, refs, controller, overlay, onQuiz = null, quietSubtitles = false }: PlayerFrameProps) {
+  const { video } = manifest;
   return (
     <div
       ref={refs.container}
@@ -48,10 +54,19 @@ export function PlayerFrame({ manifest, timelines, labels, refs, controller }: P
         className="absolute inset-0 size-full object-contain"
         aria-label={`Video: ${video.title}`}
       />
-      {track.audioUrl && <audio ref={refs.audio} src={track.audioUrl} preload="auto" />}
+      {/* The controller sets the dub source, so another level can be swapped in without a remount. */}
+      <audio ref={refs.audio} preload="auto" />
       {controller ? (
         <PlayerProvider controller={controller}>
-          <PlayerChrome manifest={manifest} timelines={timelines} labels={labels} controller={controller} />
+          <PlayerChrome
+            manifest={manifest}
+            timelines={timelines}
+            labels={labels}
+            controller={controller}
+            overlay={overlay}
+            onQuiz={onQuiz}
+            quietSubtitles={quietSubtitles}
+          />
         </PlayerProvider>
       ) : (
         <div className="absolute inset-0 grid place-items-center">
@@ -62,7 +77,15 @@ export function PlayerFrame({ manifest, timelines, labels, refs, controller }: P
   );
 }
 
-function PlayerChrome({ manifest, timelines, labels, controller }: Omit<PlayerFrameProps, "refs" | "controller"> & { controller: PlayerController }) {
+function PlayerChrome({
+  manifest,
+  timelines,
+  labels,
+  controller,
+  overlay,
+  onQuiz,
+  quietSubtitles,
+}: Omit<PlayerFrameProps, "refs" | "controller"> & { controller: PlayerController }) {
   const playing = usePlayerState(selectPlaying);
   const started = usePlayerState(selectStarted);
   const ended = usePlayerState(selectEnded);
@@ -144,13 +167,15 @@ function PlayerChrome({ manifest, timelines, labels, controller }: Omit<PlayerFr
         }}
       />
 
-      <SubtitleOverlay
-        target={timelines.target}
-        source={timelines.source}
-        targetLang={manifest.track.language}
-        sourceLang={manifest.video.sourceLanguage}
-        raised={visible}
-      />
+      {!(quietSubtitles && !playing) && (
+        <SubtitleOverlay
+          target={timelines.target}
+          source={timelines.source}
+          targetLang={manifest.track.language}
+          sourceLang={manifest.video.sourceLanguage}
+          raised={visible}
+        />
+      )}
 
       <ActionToast labels={labels} />
 
@@ -189,18 +214,35 @@ function PlayerChrome({ manifest, timelines, labels, controller }: Omit<PlayerFr
         </div>
       )}
       {ended && !playing && !error && (
-        <div className="animate-fade-in absolute inset-0 z-20 flex flex-col items-center justify-center gap-4 bg-black/55 px-6 text-center">
-          <p className="font-display text-xl text-ink-50 sm:text-2xl">That's the end of the video.</p>
-          <button
-            type="button"
-            onClick={() => controller.dispatch({ type: "play" })}
-            className="inline-flex items-center gap-2 rounded-full bg-ink-50 px-5 py-2.5 text-sm font-semibold text-ink-950 transition-colors duration-200 hover:bg-white"
-          >
-            <RotateCcw className="size-4" strokeWidth={2} />
-            Watch again
-          </button>
+        <div className="animate-fade-in absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-black/60 px-6 text-center sm:gap-4">
+          <p className="font-display text-lg text-ink-50 sm:text-2xl">That's the end of the video.</p>
+          {onQuiz && <p className="-mt-1 hidden text-sm text-ink-300 sm:block">See what stuck with a short quiz built from the lines you found tricky.</p>}
+          <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3">
+            {onQuiz && (
+              <button
+                type="button"
+                onClick={onQuiz}
+                className="inline-flex items-center gap-2 rounded-full bg-accent px-4 py-2 text-sm font-semibold text-accent-ink transition-colors duration-200 hover:bg-accent-bright sm:px-5 sm:py-2.5"
+              >
+                <ListChecks className="size-4" strokeWidth={2} />
+                Quiz me on this video
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => controller.dispatch({ type: "play" })}
+              className={cx(
+                "inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition-colors duration-200 sm:px-5 sm:py-2.5",
+                onQuiz ? "bg-white/10 text-ink-50 ring-1 ring-white/15 hover:bg-white/15" : "bg-ink-50 text-ink-950 hover:bg-white",
+              )}
+            >
+              <RotateCcw className="size-4" strokeWidth={2} />
+              Watch again
+            </button>
+          </div>
         </div>
       )}
+      {overlay}
       {error && (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-black/80 px-6 text-center">
           <p className="font-display text-xl text-ink-50">Playback problem</p>

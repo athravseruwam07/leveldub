@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link, useParams } from "react-router";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Link, useNavigate, useParams } from "react-router";
 import { ArrowLeft, Clock, SearchX, CircleExclamationPoint, WifiOff } from "lucide-react";
-import type { PlaybackManifest } from "@leveldub/shared";
+import type { LiveCommand, PlaybackManifest } from "@leveldub/shared";
 import { api } from "../api/client";
 import { Brand } from "../components/Brand";
 import { Button, ButtonLink } from "../components/Button";
@@ -11,11 +11,21 @@ import { SessionTracker } from "../learning/sessionTracker";
 import type { LanguageLabels } from "../player/Controls";
 import { PlayerProvider } from "../player/context";
 import { PlayerFrame, type PlayerElementRefs } from "../player/PlayerFrame";
-import { buildTimelines } from "../player/timeline";
+import type { PlayerState } from "../player/PlayerController";
+import { buildTimelines, type Timelines } from "../player/timeline";
 import { usePlayerController } from "../player/usePlayerController";
+import { LevelMenu } from "../difficulty/LevelMenu";
+import { useDifficulty } from "../difficulty/useDifficulty";
+import { useMediaQuery } from "../hooks/useMediaQuery";
+import { RecommendationBar } from "../insights/RecommendationBar";
+import { useRecommendation } from "../insights/useRecommendation";
+import { LiveChannel } from "../live/liveChannel";
 import { cx } from "../lib/cx";
-import { englishName, nativeName, trackLabel } from "../lib/language";
+import { englishName, nativeName } from "../lib/language";
 import { readPref, writePref } from "../lib/storage";
+import { AnswerCard } from "../tutor/AnswerCard";
+import { TutorPanel } from "../tutor/TutorPanel";
+import { useTutor } from "../tutor/useTutor";
 import { SidePanel } from "../watch/SidePanel";
 import { TranscriptPanel } from "../watch/TranscriptPanel";
 
@@ -110,14 +120,26 @@ export function WatchPage() {
 }
 
 const isBool = (v: unknown): v is boolean => typeof v === "boolean";
+const noopSubscribe = () => () => undefined;
 
-function WatchView({ manifest }: { manifest: PlaybackManifest }) {
+interface TrackView {
+  manifest: PlaybackManifest;
+  timelines: Timelines;
+}
+
+function WatchView({ manifest: initialManifest }: { manifest: PlaybackManifest }) {
+  // The track can change mid-video (difficulty switch) without remounting the player.
+  const [view, setView] = useState<TrackView>(() => ({
+    manifest: initialManifest,
+    timelines: buildTimelines(initialManifest.segments, initialManifest.adaptedSegments),
+  }));
+  const { manifest, timelines } = view;
   const { video, track } = manifest;
+  const navigate = useNavigate();
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const refs = useMemo<PlayerElementRefs>(() => ({ container: containerRef, video: videoRef, audio: audioRef }), []);
-  const timelines = useMemo(() => buildTimelines(manifest.segments, manifest.adaptedSegments), [manifest]);
   const labels = useMemo<LanguageLabels>(
     () => ({
       targetCode: track.language,
@@ -129,16 +151,140 @@ function WatchView({ manifest }: { manifest: PlaybackManifest }) {
     [track.language, video.sourceLanguage],
   );
 
-  const controller = usePlayerController(refs, timelines.lines, video.durationSec);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const contextRef = useRef({ sessionId, trackId: track.id, level: track.level });
+  contextRef.current = { sessionId, trackId: track.id, level: track.level };
+  const getContext = useCallback(() => contextRef.current, []);
+
+  const controller = usePlayerController(refs, { lines: timelines.lines, audioUrl: track.audioUrl }, video.durationSec, getContext);
   const [panelCollapsed, setPanelCollapsed] = useState(() => readPref("panelCollapsed", isBool) ?? false);
   useEffect(() => writePref("panelCollapsed", panelCollapsed), [panelCollapsed]);
 
-  // Learning analytics, observing the controller rather than the UI.
+  // Learning analytics, observing the controller rather than the UI. One
+  // session per page: it carries on across level switches.
+  const trackerRef = useRef<SessionTracker | null>(null);
+  const initialTrackId = useRef(track.id);
   useEffect(() => {
     if (!controller) return;
-    const tracker = new SessionTracker({ trackId: track.id, controller });
-    return () => tracker.destroy();
-  }, [controller, track.id]);
+    const tracker = new SessionTracker({ trackId: initialTrackId.current, controller, onSession: (s) => setSessionId(s.id) });
+    trackerRef.current = tracker;
+    return () => {
+      tracker.destroy();
+      if (trackerRef.current === tracker) trackerRef.current = null;
+    };
+  }, [controller]);
+
+  // Honour ?t=<seconds> (e.g. "Rewatch tricky lines" from a quiz).
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!controller || !el) return;
+    const t = Number(new URLSearchParams(window.location.search).get("t"));
+    if (!Number.isFinite(t) || t <= 0) return;
+    const seek = () => controller.dispatch({ type: "seek", time: t });
+    if (el.readyState >= 1) {
+      seek();
+      return;
+    }
+    el.addEventListener("loadedmetadata", seek, { once: true });
+    return () => el.removeEventListener("loadedmetadata", seek);
+  }, [controller]);
+
+  /** Swaps in another level of this video at the same moment and play state. */
+  const switchTrack = useCallback(
+    (next: PlaybackManifest) => {
+      const nextTimelines = buildTimelines(next.segments, next.adaptedSegments);
+      controller?.loadTrack({ lines: nextTimelines.lines, audioUrl: next.track.audioUrl });
+      setView({ manifest: next, timelines: nextTimelines });
+      // Bypass the router on purpose: a route change would reload the page's data.
+      window.history.replaceState(window.history.state, "", `/watch/${encodeURIComponent(next.track.id)}`);
+    },
+    [controller],
+  );
+
+  const difficulty = useDifficulty({ controller, sessionId, manifest, onSwitch: switchTrack });
+
+  const refreshInsights = useRef<() => void>(() => undefined);
+  const tutor = useTutor(controller, sessionId, () => refreshInsights.current());
+  const recommendation = useRecommendation(sessionId, track.level, (rec) =>
+    trackerRef.current?.track("recommendation_shown", { level: rec.level, direction: rec.direction, reason: rec.reason, from: contextRef.current.level }),
+  );
+  refreshInsights.current = recommendation.refresh;
+
+  // Live channel: voice commands, tutor cards and level changes pushed by the server.
+  const trackIdRef = useRef(track.id);
+  trackIdRef.current = track.id;
+  const onCommand = useRef<(command: LiveCommand) => void>(() => undefined);
+  onCommand.current = (command) => {
+    switch (command.type) {
+      case "action":
+        controller?.dispatch(command.action, {
+          source: command.source,
+          label: command.source === "voiceos" ? command.label : null,
+        });
+        break;
+      case "tutor_thinking":
+      case "tutor_answer":
+      case "tutor_failed":
+        tutor.handleCommand(command);
+        break;
+      case "difficulty":
+        difficulty.apply(command.change, command.source);
+        break;
+    }
+  };
+  useEffect(() => {
+    if (!controller || !sessionId) return;
+    const channel = new LiveChannel({
+      sessionId,
+      controller,
+      getTrackId: () => trackIdRef.current,
+      onCommand: (command) => onCommand.current(command),
+    });
+    return () => channel.destroy();
+  }, [controller, sessionId]);
+
+  // The quiz is offered at the end, and from the Tutor tab once half the video has been watched.
+  const [halfWatched, setHalfWatched] = useState(false);
+  useEffect(() => {
+    if (!controller) return;
+    let unsubscribe: (() => void) | null = null;
+    const check = (s: PlayerState) => {
+      if (s.duration > 0 && s.currentTime / s.duration >= 0.5) {
+        setHalfWatched(true);
+        unsubscribe?.();
+        unsubscribe = null;
+        return true;
+      }
+      return false;
+    };
+    if (!check(controller.getState())) unsubscribe = controller.subscribe(check);
+    return () => unsubscribe?.();
+  }, [controller]);
+  const startQuiz = useMemo(
+    () => (sessionId ? () => navigate(`/quiz/new?session=${encodeURIComponent(sessionId)}`) : null),
+    [sessionId, navigate],
+  );
+
+  // The answer card sits over the video when there's room (or in fullscreen), below it on phones.
+  const wide = useMediaQuery("(min-width: 640px)");
+  const fullscreen = useSyncExternalStore(
+    controller ? controller.subscribe : noopSubscribe,
+    () => controller?.getState().fullscreen ?? false,
+  );
+  const cardInside = wide || fullscreen;
+  const card =
+    tutor.card && controller ? (
+      <AnswerCard
+        key={tutor.card.question}
+        card={tutor.card}
+        controller={controller}
+        onClose={tutor.close}
+        onResume={tutor.resume}
+        variant={cardInside ? "overlay" : "inline"}
+        targetLang={track.language}
+        sourceLang={video.sourceLanguage}
+      />
+    ) : null;
 
   useEffect(() => {
     const previous = document.title;
@@ -163,9 +309,13 @@ function WatchView({ manifest }: { manifest: PlaybackManifest }) {
         </div>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-3">
           <h1 className="truncate font-display text-base leading-tight font-normal text-ink-50 sm:text-xl">{video.title}</h1>
-          <span className="w-fit shrink-0 rounded-full bg-accent/10 px-2.5 py-0.5 text-[11px] font-semibold text-accent ring-1 ring-accent/25 sm:text-xs">
-            {trackLabel(track.language, track.level)}
-          </span>
+          <LevelMenu
+            language={track.language}
+            level={track.level}
+            siblings={manifest.siblingTracks}
+            difficulty={difficulty}
+            canGenerate={sessionId !== null}
+          />
         </div>
       </header>
 
@@ -176,7 +326,28 @@ function WatchView({ manifest }: { manifest: PlaybackManifest }) {
         )}
       >
         <div className="min-w-0">
-          <PlayerFrame manifest={manifest} timelines={timelines} labels={labels} refs={refs} controller={controller} />
+          <PlayerFrame
+            manifest={manifest}
+            timelines={timelines}
+            labels={labels}
+            refs={refs}
+            controller={controller}
+            overlay={cardInside ? card : null}
+            onQuiz={startQuiz}
+            quietSubtitles={cardInside && tutor.card?.phase === "answer" && tutor.card.answer.line !== null}
+          />
+          {!cardInside && card && controller && <PlayerProvider controller={controller}>{card}</PlayerProvider>}
+          {recommendation.recommendation && (
+            <RecommendationBar
+              recommendation={recommendation.recommendation}
+              onDismiss={recommendation.dismiss}
+              onSwitch={() => {
+                if (!recommendation.recommendation) return;
+                difficulty.request({ level: recommendation.recommendation.level });
+                recommendation.dismiss();
+              }}
+            />
+          )}
           <ShortcutHints />
         </div>
 
@@ -198,6 +369,20 @@ function WatchView({ manifest }: { manifest: PlaybackManifest }) {
                     meta: `${timelines.lines.length} lines`,
                     content: (
                       <TranscriptPanel lines={timelines.lines} targetLang={track.language} sourceLang={video.sourceLanguage} />
+                    ),
+                  },
+                  {
+                    id: "tutor",
+                    label: "Tutor",
+                    meta: tutor.history.length > 0 ? `${tutor.history.length}` : undefined,
+                    content: (
+                      <TutorPanel
+                        tutor={tutor}
+                        lines={timelines.lines}
+                        targetLang={track.language}
+                        sourceLang={video.sourceLanguage}
+                        onQuiz={halfWatched ? startQuiz : null}
+                      />
                     ),
                   },
                 ]}

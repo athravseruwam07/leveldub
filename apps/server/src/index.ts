@@ -7,6 +7,7 @@ import { config, configWarnings } from "./config.js";
 import { initDb } from "./db/database.js";
 import { AppError, describeError } from "./errors.js";
 import { registerRoutes } from "./http/routes.js";
+import { registerLiveRoutes } from "./http/liveRoutes.js";
 import { runner } from "./jobs/runner.js";
 import { log } from "./logger.js";
 import { separationAvailable } from "./media/separation.js";
@@ -51,6 +52,7 @@ async function main() {
   });
 
   await registerRoutes(app);
+  await registerLiveRoutes(app);
 
   // Production: serve the built web app with SPA fallback.
   if (existsSync(config.webDistDir)) {

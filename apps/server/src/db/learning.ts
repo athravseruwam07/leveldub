@@ -63,6 +63,11 @@ export const learning = {
     return r ? sessionFromRow(r) : null;
   },
 
+  /** The session moved to another difficulty track of the same video. */
+  moveSession(sessionId: string, trackId: string, level: CefrLevel) {
+    getDb().prepare("UPDATE learning_sessions SET track_id = ?, level = ?, last_active_at = ? WHERE id = ?").run(trackId, level, now(), sessionId);
+  },
+
   latestSessionForTrack(trackId: string): LearningSession | null {
     const r = getDb()
       .prepare("SELECT * FROM learning_sessions WHERE track_id = ? ORDER BY last_active_at DESC LIMIT 1")

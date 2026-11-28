@@ -42,6 +42,10 @@ const LEARNING_EVENT_TYPES = [
   "subtitles_toggled",
   "segment_replayed",
   "video_completed",
+  "tutor_question",
+  "difficulty_changed",
+  "recommendation_shown",
+  "quiz_answered",
 ] as const;
 
 const languageSchema = z.string().refine(isTargetLanguage, "Unsupported target language");

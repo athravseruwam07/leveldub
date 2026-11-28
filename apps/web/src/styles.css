@@ -88,6 +88,14 @@ body {
   outline-offset: 2px;
 }
 
+/*
+ * No outline: inputs inside a composite field whose container shows focus,
+ * and headings that only receive programmatic focus (tabindex="-1").
+ */
+.no-focus-outline:focus-visible {
+  outline: none;
+}
+
 button {
   cursor: pointer;
 }

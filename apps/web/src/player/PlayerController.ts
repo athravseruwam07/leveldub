@@ -9,6 +9,7 @@
 import {
   PLAYBACK_RATES,
   type AudioMode,
+  type CommandSource,
   type PlayerAction,
   type PlayerSnapshot,
   type SubtitleLanguageSlot,
@@ -33,13 +34,38 @@ export interface PlayerState extends PlayerSnapshot {
   error: string | null;
   /** Non-fatal problem worth telling the viewer about. */
   notice: string | null;
+  /** The rate is a temporary slow replay of one line and will be restored. */
+  temporaryRate: boolean;
+}
+
+/** Where an action came from, for confirmations (e.g. a voice command's label). */
+export interface ActionMeta {
+  source?: CommandSource;
+  /** Short confirmation to flash instead of the default description. */
+  label?: string | null;
+}
+
+export interface FlashOptions {
+  /** Small badge before the text, e.g. "VoiceOS". */
+  mark?: string;
+  durationMs?: number;
 }
 
 /** Semantic events beyond state changes, for analytics and future features. */
 export type PlayerEvent =
-  | { type: "action"; action: PlayerAction }
+  | { type: "action"; action: PlayerAction; meta?: ActionMeta }
   | { type: "seek"; from: number; to: number; segmentId: string | null }
-  | { type: "segmentReplayed"; segmentId: string };
+  | { type: "segmentReplayed"; segmentId: string; rate?: number }
+  /** A message to confirm something that happened outside the controls. */
+  | { type: "flash"; text: string; options: FlashOptions }
+  /** Another track of the same video was loaded. */
+  | { type: "trackLoaded" };
+
+export interface TrackSource {
+  lines: TimelineIndex<PlayerLine>;
+  /** Dubbed audio for the track, or null when it has none. */
+  audioUrl: string | null;
+}
 
 export interface PlayerControllerOptions {
   video: HTMLVideoElement;
@@ -47,6 +73,8 @@ export interface PlayerControllerOptions {
   /** Element put into fullscreen, so overlays stay visible. */
   container: HTMLElement;
   lines: TimelineIndex<PlayerLine>;
+  /** Dubbed audio for the initial track (played through `audio`). */
+  audioUrl: string | null;
   durationHint?: number;
   initial?: Partial<Pick<PlayerSnapshot, "rate" | "volume" | "muted" | "audioMode" | "subtitles">>;
 }
@@ -62,12 +90,17 @@ const LINE_LEAD_IN = 0.05;
 /** How far into a line "previous" still means "restart this line". */
 const PREVIOUS_RESTART_WINDOW = 1.5;
 
+/** Actions that move the playhead (and so end a slow replay). */
+const SEEKING_ACTIONS = new Set<PlayerAction["type"]>(["seek", "seekBy", "seekToSegment", "previousSegment", "nextSegment"]);
+
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
 
 export class PlayerController {
   private readonly video: HTMLVideoElement;
   private readonly container: HTMLElement;
-  private readonly lines: TimelineIndex<PlayerLine>;
+  private lines: TimelineIndex<PlayerLine>;
+  /** Active slow replay: restore `restoreRate` once the playhead passes `lineEnd`. */
+  private slowReplay: { lineEnd: number; restoreRate: number } | null = null;
   private readonly sync: MediaSync;
   private state: PlayerState;
   private readonly listeners = new Set<Listener>();
@@ -82,7 +115,7 @@ export class PlayerController {
     this.lines = opts.lines;
 
     const initial = opts.initial ?? {};
-    const dubAvailable = opts.audio !== null;
+    const dubAvailable = opts.audio !== null && opts.audioUrl !== null;
     const audioMode: AudioMode = dubAvailable ? (initial.audioMode ?? "dubbed") : "original";
     const rate = initial.rate !== undefined ? clamp(initial.rate, MIN_RATE, MAX_RATE) : 1;
     const volume = clamp(initial.volume ?? 1, 0, 1);
@@ -106,11 +139,13 @@ export class PlayerController {
       dubAvailable,
       error: null,
       notice: null,
+      temporaryRate: false,
     };
 
     this.sync = new MediaSync({
       video: opts.video,
       audio: opts.audio,
+      audioUrl: opts.audioUrl,
       mode: audioMode,
       onTick: (time) => this.updateTime(time),
       onIntentChange: (playing) =>
@@ -125,9 +160,12 @@ export class PlayerController {
 
   // ── Public API ───────────────────────────────────────────────────────
 
-  dispatch = (action: PlayerAction): void => {
+  dispatch = (action: PlayerAction, meta?: ActionMeta): void => {
     if (this.destroyed || !action || typeof action !== "object") return;
-    this.emit({ type: "action", action });
+    this.emit({ type: "action", action, ...(meta ? { meta } : {}) });
+    // Any other navigation ends a slow replay; choosing a speed replaces it.
+    if (SEEKING_ACTIONS.has(action.type)) this.endSlowReplay();
+    else if (action.type === "setRate") this.slowReplay = null;
     switch (action.type) {
       case "play":
         this.sync.play();
@@ -146,11 +184,7 @@ export class PlayerController {
         if (Number.isFinite(action.seconds)) this.seekTo(this.video.currentTime + action.seconds);
         break;
       case "setRate":
-        if (Number.isFinite(action.rate)) {
-          const rate = clamp(action.rate, MIN_RATE, MAX_RATE);
-          this.sync.setRate(rate);
-          this.set({ rate });
-        }
+        if (Number.isFinite(action.rate)) this.applyRate(clamp(action.rate, MIN_RATE, MAX_RATE));
         break;
       case "setVolume":
         if (Number.isFinite(action.volume)) {
@@ -181,7 +215,7 @@ export class PlayerController {
         if (action.slot in this.state.subtitles) this.setSubtitle(action.slot, !this.state.subtitles[action.slot]);
         break;
       case "replaySegment":
-        this.replaySegment(action.segmentId);
+        this.replaySegment(action.segmentId, action.rate);
         break;
       case "seekToSegment": {
         const line = this.lines.get(action.segmentId);
@@ -204,6 +238,32 @@ export class PlayerController {
   };
 
   getState = (): PlayerState => this.state;
+
+  /** Shows a short confirmation over the video (difficulty changes, voice commands…). */
+  flash(text: string, options: FlashOptions = {}): void {
+    if (this.destroyed || !text) return;
+    this.emit({ type: "flash", text, options });
+  }
+
+  /**
+   * Loads another track of the same video: new dialogue lines and dubbed
+   * audio on the same timeline. The video element, position and play state
+   * are kept.
+   */
+  loadTrack(source: TrackSource): void {
+    if (this.destroyed) return;
+    this.endSlowReplay();
+    this.lines = source.lines;
+    this.sync.setAudioSource(source.audioUrl);
+    const time = this.video.currentTime;
+    this.set({
+      dubAvailable: source.audioUrl !== null,
+      audioMode: this.sync.audioMode,
+      notice: null,
+      activeSegmentId: this.lines.activeAt(time)?.id ?? null,
+    });
+    this.emit({ type: "trackLoaded" });
+  }
 
   /** The contract-level snapshot (no view-only fields). */
   getSnapshot = (): PlayerSnapshot => {
@@ -276,6 +336,7 @@ export class PlayerController {
   }
 
   private updateTime(time: number): void {
+    if (this.slowReplay && time >= this.slowReplay.lineEnd) this.endSlowReplay();
     const activeSegmentId = this.lines.activeAt(time)?.id ?? null;
     this.set({ currentTime: time, activeSegmentId });
   }
@@ -302,11 +363,35 @@ export class PlayerController {
     return i >= 0 ? (this.lines.items[i] ?? null) : null;
   }
 
-  private replaySegment(segmentId?: string): void {
+  private applyRate(rate: number, temporary = false): void {
+    this.sync.setRate(rate);
+    this.set({ rate, temporaryRate: temporary });
+  }
+
+  /** Restores the speed from before a slow replay. */
+  private endSlowReplay(): void {
+    const replay = this.slowReplay;
+    if (!replay) return;
+    this.slowReplay = null;
+    this.applyRate(replay.restoreRate);
+  }
+
+  /** Replays a line from its start; `rate` plays it at that speed, then restores the previous one. */
+  private replaySegment(segmentId?: string, rate?: number): void {
     const line = segmentId ? this.lines.get(segmentId) : this.currentLine();
     if (!line) return;
+    // Replaying during a slow replay restores to the original speed, not the slow one.
+    const baseRate = this.slowReplay?.restoreRate ?? this.state.rate;
+    this.slowReplay = null;
+    const slow = typeof rate === "number" && Number.isFinite(rate) ? clamp(rate, MIN_RATE, MAX_RATE) : null;
     this.seekTo(line.start - LINE_LEAD_IN, line);
-    this.emit({ type: "segmentReplayed", segmentId: line.id });
+    if (slow !== null && slow !== baseRate) {
+      this.applyRate(slow, true);
+      this.slowReplay = { lineEnd: line.end, restoreRate: baseRate };
+    } else if (baseRate !== this.state.rate) {
+      this.applyRate(baseRate);
+    }
+    this.emit({ type: "segmentReplayed", segmentId: line.id, ...(slow !== null ? { rate: slow } : {}) });
     if (!this.state.playing) this.sync.play();
   }
 

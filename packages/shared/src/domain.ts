@@ -163,7 +163,12 @@ export type LearningEventType =
   | "audio_mode_changed"
   | "subtitles_toggled"
   | "segment_replayed"
-  | "video_completed";
+  | "video_completed"
+  // Phase 2
+  | "tutor_question"
+  | "difficulty_changed"
+  | "recommendation_shown"
+  | "quiz_answered";
 
 export interface LearningEvent<T extends LearningEventType = LearningEventType> {
   id: string;

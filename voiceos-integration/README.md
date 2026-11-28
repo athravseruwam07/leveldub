@@ -1,48 +1,56 @@
-# leveldub VoiceOS integration
+# LevelDub × VoiceOS
 
-A starter VoiceOS integration: a local MCP server that VoiceOS launches with
-Node (or Bun). No dependencies and no build step.
+Control a LevelDub video by voice and ask the tutor about what you just heard.
+VoiceOS runs `leveldub.ts` as a local MCP server; each tool calls the LevelDub
+server on this computer, which forwards commands to the open player over its
+live channel.
+
+| Say | Tool | What happens |
+|---|---|---|
+| "What did he just say?", "What does *madrugar* mean?", "Why is it *fuera*?", "Explain that in English", "How do I pronounce that?" | `leveldub_ask_tutor` | Video pauses, an answer card appears, VoiceOS speaks the answer, playback resumes |
+| "Pause", "Continue", "Say that again", "Say that slower", "Go back ten seconds", "Next line" | `leveldub_playback` | Runs the same player action as the on-screen controls |
+| "Hide English subtitles", "Show Spanish subtitles" | `leveldub_subtitles` | |
+| "Play it in English", "Back to Spanish" | `leveldub_audio` | |
+| "Make it easier", "Make it harder", "Switch to A2" | `leveldub_difficulty` | Switches level at the same moment (generates the level first if it doesn't exist yet) |
+| "What am I watching?" | `leveldub_now_playing` | |
 
 | File | Purpose |
-| --- | --- |
-| `voiceos.integration.json` | Manifest: name, runtime, and the tools VoiceOS can call |
-| `leveldub.ts` | MCP server over stdio (Bun or Node 23.6+); tool handlers live in `handlers` |
-| `verify.ts` | Checks the manifest and calls every tool the way VoiceOS does |
+|---|---|
+| `voiceos.integration.json` | Manifest: tool names, routing descriptions, input schemas |
+| `leveldub.ts` | MCP server over stdio (Node 23.6+ or Bun), no dependencies |
+| `verify.ts` | End-to-end check against a running LevelDub server |
 
 ## Install in VoiceOS
 
-1. Open VoiceOS → **Apps** (left sidebar) → **Custom** tab → **Create**.
-2. Paste this launch command into the box and send it:
+1. Start LevelDub (`pnpm start` in the repo) and open a video in the browser.
+2. VoiceOS → **Apps** → **Custom** → **Create**, paste and send:
 
    ```
    node /path/to/leveldub/voiceos-integration/leveldub.ts
    ```
 
-   VoiceOS recognizes it as an MCP server and connects it. It then shows up
-   under **My Apps** as "Leveldub".
-3. Try it: "is leveldub connected?" or "leveldub, roll three twenty-sided dice".
+   It appears under **My Apps** as "Leveldub". The box only accepts commands
+   starting with `node`, `npx`, `bunx`, `uvx`, `deno` or `docker`. After
+   changing this folder, turn the app's switch off and on so VoiceOS restarts it.
+3. Hold your VoiceOS key and say "pause" or "what did she just say?".
 
-The box only accepts commands starting with `node`, `npx`, `bunx`, `uvx`, `deno` or
-`docker`, which is why this uses `node` rather than `bun`. After editing the
-server, restart it from its page under **My Apps**.
+Set `LEVELDUB_URL` if the server isn't on `http://127.0.0.1:8787`.
 
 ## Test
 
 ```sh
-/Applications/VoiceOS.app/Contents/Resources/bun-runtime/bun verify.ts
+node verify.ts [trackId]
 ```
 
-(or `bun verify.ts` if Bun is installed).
+Plays the part of an open player (session, live stream, state reports), calls
+every tool like VoiceOS does and checks what reaches the player. It makes one
+real Gemini call (the tutor) and starts no dub jobs.
 
 ## Add a tool
 
 1. Declare it in `tools` in `voiceos.integration.json`: a snake_case `name`, a
-   `description` that says what it does and "Use when the user asks …", and an
+   `description` that says what it does and "Use when the user …", and an
    `inputSchema`.
 2. Add a handler with the same name to `handlers` in `leveldub.ts`. Return plain
-   data; throw `ToolError` with a message the user can act on.
-3. Bump `version`, run `verify.ts`, and restart the app from **My Apps** in VoiceOS.
-
-Tools that change things (send, create, delete) need a `confirmation` view in
-the manifest. Read-only tools must not have one. Calls to the internet need a
-`network` permission listing the domains.
+   data with a `say` field; throw `ToolError` with a message the user can act on.
+3. Bump `version`, run `verify.ts`, and restart the app in VoiceOS.

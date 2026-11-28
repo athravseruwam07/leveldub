@@ -6,14 +6,23 @@
 import type {
   ApiError,
   AppConfig,
+  AskTutorRequest,
+  AskTutorResponse,
   CefrLevel,
   CreateJobFromUrl,
   CreateJobResponse,
+  DifficultyChange,
+  DifficultyRequest,
   Job,
   LanguageCode,
+  LearningInsights,
   LearningSession,
   PlaybackManifest,
+  PlayerStateReport,
+  Quiz,
+  QuizResult,
   RecordEventsRequest,
+  SubmitQuizRequest,
   VideoSummary,
 } from "@leveldub/shared";
 
@@ -144,11 +153,34 @@ export const api = {
       json: body,
       keepalive: options.keepalive,
     }),
+
+  // ── Phase 2: live control, tutor, difficulty, insights, quizzes ──
+
+  reportPlayerState: (sessionId: string, body: PlayerStateReport, options: { keepalive?: boolean } = {}) =>
+    request<{ ok: true }>(`/live/${enc(sessionId)}/state`, { method: "POST", json: body, keepalive: options.keepalive }),
+
+  askTutor: (body: AskTutorRequest) => request<AskTutorResponse>("/tutor/ask", { method: "POST", json: body }),
+
+  changeDifficulty: (sessionId: string, body: DifficultyRequest) =>
+    request<DifficultyChange>(`/sessions/${enc(sessionId)}/difficulty`, { method: "POST", json: body }),
+
+  getInsights: (sessionId: string, signal?: AbortSignal) =>
+    request<LearningInsights>(`/sessions/${enc(sessionId)}/insights`, { signal }),
+
+  createQuiz: (sessionId: string, signal?: AbortSignal) =>
+    request<Quiz>(`/sessions/${enc(sessionId)}/quiz`, { method: "POST", signal }),
+
+  getQuiz: (quizId: string, signal?: AbortSignal) => request<Quiz>(`/quizzes/${enc(quizId)}`, { signal }),
+
+  submitQuiz: (quizId: string, body: SubmitQuizRequest) =>
+    request<QuizResult>(`/quizzes/${enc(quizId)}/answers`, { method: "POST", json: body }),
 };
 
 export const routes = {
   jobEvents: (jobId: string) => `${API_BASE}/jobs/${enc(jobId)}/events`,
   sessionEvents: (sessionId: string) => `${API_BASE}/sessions/${enc(sessionId)}/events`,
+  liveStream: (sessionId: string) => `${API_BASE}/live/${enc(sessionId)}/stream`,
+  liveState: (sessionId: string) => `${API_BASE}/live/${enc(sessionId)}/state`,
 };
 
 export interface UploadOptions {

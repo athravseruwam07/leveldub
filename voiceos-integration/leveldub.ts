@@ -1,5 +1,7 @@
-// leveldub VoiceOS integration: a dependency-free MCP server over stdio.
-// VoiceOS launches it with its bundled Bun (`bun leveldub.ts`, see the manifest; also runs under Node 23.6+).
+// LevelDub ↔ VoiceOS: a dependency-free MCP server over stdio.
+// VoiceOS launches it (`node leveldub.ts`, Node 23.6+, or `bun leveldub.ts`)
+// and calls these tools when the user speaks. Each tool calls the local
+// LevelDub server, which forwards commands to the open player.
 // Protocol: newline-delimited JSON-RPC 2.0. stdout carries protocol messages
 // only, so all logging goes to stderr.
 
@@ -10,40 +12,132 @@ type Tool = (args: Json) => Json | Promise<Json>;
 
 class ToolError extends Error {}
 
-// Tool handlers, keyed by the tool names declared in voiceos.integration.json.
-// Each returns plain data; the VoiceOS agent turns it into a spoken answer.
-const handlers: Record<string, Tool> = {
-  leveldub_ping: () => ({
-    connected: true,
-    version: manifest.version,
-    time: new Date().toLocaleString("en-US", { dateStyle: "full", timeStyle: "short" }),
-  }),
+const BASE = (process.env.LEVELDUB_URL ?? "http://127.0.0.1:8787").replace(/\/$/, "");
 
-  leveldub_roll_dice: (args) => {
-    const count = intArg(args.count, 1, 1, 20, "count");
-    const sides = intArg(args.sides, 6, 2, 1000, "sides");
-    const rolls = Array.from({ length: count }, () => 1 + Math.floor(Math.random() * sides));
-    return { dice: `${count}d${sides}`, rolls, total: rolls.reduce((a, b) => a + b, 0) };
+async function api<T = Json>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}${path}`, {
+      method,
+      headers: body === undefined ? {} : { "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(45_000),
+    });
+  } catch {
+    throw new ToolError("LevelDub isn't running. Start it with pnpm start, then open a video.");
+  }
+  const data = (await res.json().catch(() => ({}))) as Json & { error?: { message?: string } };
+  if (!res.ok) throw new ToolError(data.error?.message ?? `LevelDub returned an error (${res.status}).`);
+  return data as T;
+}
+
+/** Send a player action to whatever is open; explain clearly when nothing is. */
+async function command(action: Json, label: string, say: string): Promise<Json> {
+  const r = await api<{ delivered: boolean }>("POST", "/api/live/command", { action, label, source: "voiceos" });
+  if (!r.delivered) throw new ToolError("No LevelDub video is open right now. Open one in the browser first.");
+  return { done: true, say };
+}
+
+const handlers: Record<string, Tool> = {
+  leveldub_ask_tutor: async (args) => {
+    const question = String(args.question ?? "").trim();
+    if (!question) throw new ToolError("What would you like to know about the video?");
+    const r = await api<{ answer: { speak: string; title: string; terms: { term: string; meaning: string }[]; line: { text: string; translation: string } | null } }>(
+      "POST",
+      "/api/tutor/ask",
+      { question, source: "voiceos" },
+    );
+    return {
+      say: r.answer.speak,
+      card: { title: r.answer.title, line: r.answer.line, terms: r.answer.terms },
+      note: "The video is paused and resumes automatically after the answer.",
+    };
+  },
+
+  leveldub_playback: async (args) => {
+    const seconds = Math.min(120, Math.max(1, Number(args.seconds ?? 10) || 10));
+    switch (String(args.action)) {
+      case "pause":
+        return command({ type: "pause" }, "Paused", "Paused.");
+      case "resume":
+        return command({ type: "play" }, "Playing", "Continuing.");
+      case "replay_line":
+        return command({ type: "replaySegment" }, "Replaying the line", "Here it is again.");
+      case "replay_slower":
+        return command({ type: "replaySegment", rate: 0.7 }, "Replaying slower", "Here it is, slower.");
+      case "rewind":
+        return command({ type: "seekBy", seconds: -seconds }, `Back ${seconds} seconds`, `Going back ${seconds} seconds.`);
+      case "skip_forward":
+        return command({ type: "seekBy", seconds }, `Forward ${seconds} seconds`, `Skipping ahead ${seconds} seconds.`);
+      case "previous_line":
+        return command({ type: "previousSegment" }, "Previous line", "Previous line.");
+      case "next_line":
+        return command({ type: "nextSegment" }, "Next line", "Next line.");
+      case "slow_down":
+        return command({ type: "setRate", rate: 0.75 }, "Speed 0.75×", "Slowing the video down.");
+      case "normal_speed":
+        return command({ type: "setRate", rate: 1 }, "Normal speed", "Back to normal speed.");
+      default:
+        throw new ToolError("I can pause, resume, replay, slow down, rewind or skip.");
+    }
+  },
+
+  leveldub_subtitles: async (args) => {
+    const show = args.show === true || args.show === "true";
+    const lang = String(args.language);
+    const slots = lang === "both" ? ["target", "source"] : [lang === "english" ? "source" : "target"];
+    for (const slot of slots) {
+      const r = await api<{ delivered: boolean }>("POST", "/api/live/command", {
+        action: { type: "setSubtitleVisible", slot, visible: show },
+        label: `${lang === "both" ? "Subtitles" : lang === "english" ? "English subtitles" : "Spanish subtitles"} ${show ? "on" : "off"}`,
+        source: "voiceos",
+      });
+      if (!r.delivered) throw new ToolError("No LevelDub video is open right now.");
+    }
+    const what = lang === "both" ? "All subtitles" : lang === "english" ? "English subtitles" : "Spanish subtitles";
+    return { done: true, say: `${what} ${show ? "on" : "off"}.` };
+  },
+
+  leveldub_audio: async (args) => {
+    const english = args.language === "english";
+    return command(
+      { type: "setAudioMode", mode: english ? "original" : "dubbed" },
+      english ? "Original audio" : "Spanish audio",
+      english ? "Playing the original English audio." : "Back to the Spanish dub.",
+    );
+  },
+
+  leveldub_difficulty: async (args) => {
+    const body: Json = {};
+    if (typeof args.level === "string" && args.level) body.level = args.level;
+    else body.direction = args.change === "harder" ? "harder" : "easier";
+    const r = await api<{ status: string; message: string; to: string }>("POST", "/api/live/difficulty", body);
+    return { status: r.status, level: r.to, say: r.message };
+  },
+
+  leveldub_now_playing: async () => {
+    try {
+      const r = await api<{ videoTitle: string; level: string; snapshot: { currentTime: number; playing: boolean } | null }>("GET", "/api/live/current");
+      const t = Math.floor(r.snapshot?.currentTime ?? 0);
+      const at = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+      return {
+        title: r.videoTitle,
+        level: r.level,
+        position: at,
+        playing: r.snapshot?.playing ?? false,
+        say: `You're watching "${r.videoTitle}" at level ${r.level}, ${r.snapshot?.playing ? "playing" : "paused"} at ${at}.`,
+      };
+    } catch (err) {
+      if (err instanceof ToolError && /isn't running/.test(err.message)) throw err;
+      return { say: "Nothing is open in LevelDub right now." };
+    }
   },
 };
 
-function intArg(value: unknown, fallback: number, min: number, max: number, name: string): number {
-  if (value === undefined || value === null) return fallback;
-  const n = Number(value);
-  if (!Number.isInteger(n) || n < min || n > max) {
-    throw new ToolError(`${name} must be a whole number from ${min} to ${max}.`);
-  }
-  return n;
-}
+// ── MCP over stdio ─────────────────────────────────────────────────────────
 
 const PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const tools = manifest.tools.map(({ name, title, description, inputSchema }) => ({
-  name,
-  title,
-  description,
-  inputSchema,
-}));
-
+const tools = manifest.tools.map(({ name, title, description, inputSchema }) => ({ name, title, description, inputSchema }));
 const log = (...parts: unknown[]) => console.error("[leveldub]", ...parts);
 const send = (msg: Json) => process.stdout.write(JSON.stringify(msg) + "\n");
 
@@ -71,8 +165,7 @@ async function handle(method: string, params: Json): Promise<Json> {
         log(`${name} ok in ${Date.now() - started}ms`);
         return { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data };
       } catch (err) {
-        // Tool failures go back as results (isError) so the agent can explain them.
-        const message = err instanceof ToolError ? err.message : "leveldub hit an unexpected error.";
+        const message = err instanceof ToolError ? err.message : "LevelDub hit an unexpected error.";
         log(`${name} failed:`, err instanceof ToolError ? err.message : err);
         return { content: [{ type: "text", text: message }], isError: true };
       }
@@ -92,10 +185,9 @@ async function onLine(line: string) {
     return;
   }
   const { id, method } = msg as { id?: string | number; method?: string };
-  if (id === undefined || id === null) return; // notifications (e.g. notifications/initialized)
+  if (id === undefined || id === null) return; // notifications
   try {
-    const result = await handle(String(method), (msg.params as Json) ?? {});
-    send({ jsonrpc: "2.0", id, result });
+    send({ jsonrpc: "2.0", id, result: await handle(String(method), (msg.params as Json) ?? {}) });
   } catch (err) {
     const e = err as { code?: number; message?: string };
     send({ jsonrpc: "2.0", id, error: { code: e.code ?? -32603, message: e.message ?? "Internal error" } });
@@ -114,4 +206,4 @@ process.stdin.on("data", (chunk: string) => {
   }
 });
 process.stdin.on("end", () => process.exit(0));
-log(`started v${manifest.version}`);
+log(`started v${manifest.version} → ${BASE}`);

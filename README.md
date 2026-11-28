@@ -79,12 +79,14 @@ Media lives under `data/` (git-ignored): `videos/<id>/` holds the original MP4, 
 
 **Gemini models.** Calls go through the Gemini Interactions API. `GEMINI_MODEL` (default `gemini-4-hydrogen`) is tried first; on overload, rate limits or timeouts the model is cooled down for two minutes and `GEMINI_FALLBACK_MODEL` (default `gemini-3.5-flash-lite`) is used, so a busy model costs latency or polish rather than a failed job.
 
-### Built for the next phases
+### Phase 2: learning while watching
 
-- **VoiceOS tutor:** `GET /api/tracks/:trackId/context?t=<seconds>` returns the current line, recent lines (original + adapted), level and session: everything a tutor needs to answer "what did he just say?".
-- **Voice-controlled playback:** every player behaviour is a `PlayerAction` (`packages/shared/src/player.ts`) dispatched to a headless `PlayerController`. Buttons, keyboard shortcuts and (later) voice commands use the same actions. The controller is exposed as `window.leveldub.dispatch(...)` while a video is open.
-- **Dynamic difficulty:** tracks are independent audio files per level on a shared canonical timeline with stable segment IDs. `POST /api/videos/:videoId/tracks {targetLanguage, level}` generates another level for an existing video, reusing its transcript and background, so switching levels mid-video only needs to swap the audio source at the same position.
-- **Adaptive learning and quizzes:** learning events carry the video time and segment ID; per-line clips (`clipUrl`) can be replayed or used as listening exercises.
+- **VoiceOS voice control and tutor** (`voiceos-integration/`): hold the VoiceOS key and say "pause", "say that slower", "go back ten seconds", "hide English subtitles", "make it easier", or ask "what did she just say?", "what does *gira* mean?", "how do I pronounce that?". VoiceOS calls LevelDub's MCP tools, which reach the open player through a **live channel** (server-sent events per learning session, plus a player state heartbeat), so voice and on-screen controls run the same `PlayerAction`s.
+- **Contextual tutor**: questions (by voice, typed, or browser speech in the Tutor tab) pause the video and show an answer card built from the current and recent lines in both languages and the learner's level: the line and its meaning, key terms, grammar notes, slow pronunciation audio. The answer is spoken (by VoiceOS, or generated for in-app questions) and playback resumes automatically.
+- **Difficulty mid-video**: the level menu (or "make it easier") swaps to another level's track at the same moment without reloading the video; a missing level is generated in the background and switches in when ready.
+- **Adaptive learning engine** (`apps/server/src/services/insights.ts`): tutor questions, replays, slow replays, rewinds and slowed playback become a struggle score and an easier/harder recommendation, plus a ranking of the lines the learner found hardest.
+- **Personalized quizzes**: at the end of a video, a quiz built from those lines (listening with the real dubbed clip, vocabulary, translation, fill-in-the-blank), graded on the server; wrong answers feed back into the struggle ranking.
+- **Original voices (opt-in)**: `VOICE_CLONING=on` speaks each line in a clone of the original speaker's voice (ElevenLabs Instant Voice Cloning from the Demucs vocals stem), falling back to stock voices if a clone is refused.
 
 ## Setup
 
@@ -115,6 +117,8 @@ cp .env.example .env                # then add your API keys
 | `MAX_UPLOAD_MB` | | `500` | Largest accepted upload |
 | `JOB_CONCURRENCY` | | `2` | Videos processed at once |
 | `SEPARATION` | | `auto` | `auto` (Demucs if installed), `demucs`, or `off` (duck the original audio instead) |
+| `DEMUCS_MODEL` | | `htdemucs` | `htdemucs_ft` gives cleaner music under the dub (about 4x slower) |
+| `VOICE_CLONING` | | `off` | `on` speaks the Spanish in clones of the original speakers (only for voices you have the right to clone) |
 
 API keys are only read by the server and never sent to the browser.
 
@@ -126,6 +130,8 @@ pnpm start          # production: builds the web app and serves everything from 
 pnpm test           # unit tests (segmentation, timing, syllables, subtitles, URL parsing…)
 pnpm typecheck
 pnpm verify-sync <trackId>   # measure real audio sync of a finished track
+pnpm remix --all             # rebuild tracks' audio with the current mixer (no AI calls)
+node voiceos-integration/verify.ts   # end-to-end check of the VoiceOS tools (server must be running)
 ```
 
 ## API
@@ -144,3 +150,8 @@ See `packages/shared/src/api.ts` for the full typed contract.
 | `GET /api/tracks/:id/playback` | Everything the player needs |
 | `GET /api/tracks/:id/context?t=` | Tutor context at a moment in the video |
 | `POST /api/sessions` · `POST /api/sessions/:id/events` | Learning sessions and events |
+| `GET /api/live/:sessionId/stream` · `POST /api/live/:sessionId/state` | Live channel to an open player |
+| `GET /api/live/current` · `POST /api/live/command` · `POST /api/live/difficulty` | Act on the player the user is watching (VoiceOS) |
+| `POST /api/tutor/ask` | Ask the tutor about the current moment |
+| `POST /api/sessions/:id/difficulty` · `GET /api/sessions/:id/insights` | Change level mid-video · struggle signals and recommendation |
+| `POST /api/sessions/:id/quiz` · `POST /api/quizzes/:id/answers` | Personalized quiz and grading |
