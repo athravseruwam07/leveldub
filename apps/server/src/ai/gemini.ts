@@ -136,7 +136,9 @@ export async function generateJson<T>(req: JsonRequest): Promise<T> {
         logger.warn(`${req.label} failed on ${model}`, { attempt, status, ms: Date.now() - started, error: msg });
         if (overloaded) {
           // Busy or slow: cool this model down and move to the next one right away.
-          cooldownUntil.set(model, Date.now() + COOLDOWN_MS);
+          // A daily quota won't recover in minutes: rest that model for an hour.
+          const daily = status === 429 && /per day/i.test(msg);
+          cooldownUntil.set(model, Date.now() + (daily ? 60 * 60_000 : COOLDOWN_MS));
           break;
         }
         if (status === 400) break; // request shape not accepted by this model

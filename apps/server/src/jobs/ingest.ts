@@ -23,13 +23,20 @@ import type { JobContext } from "./context.js";
 /** Background separation runs alongside transcription and dubbing. */
 const separationTasks = new Map<string, Promise<string | null>>();
 
+/** Isolated voices from separation (speaker cloning samples). */
+export function vocalsPath(videoId: string) {
+  return path.join(paths.videoDir(videoId), "vocals.wav");
+}
+
 export function startSeparation(video: VideoRecord): Promise<string | null> {
   const target = path.join(paths.videoDir(video.id), "background.wav");
-  if (existsSync(target)) return Promise.resolve(target);
+  const vocals = vocalsPath(video.id);
+  // Re-run only when cloning needs the voice stem an older video doesn't have.
+  if (existsSync(target) && (existsSync(vocals) || !config.voiceCloning)) return Promise.resolve(target);
   let task = separationTasks.get(video.id);
   if (!task && video.audioPath) {
     const work = ensureDir(paths.tmpDir(`sep_${video.id}`));
-    task = separateBackground(video.audioPath, target, work)
+    task = separateBackground(video.audioPath, target, work, vocals)
       .then((p) => {
         if (p) videos.update(video.id, { backgroundPath: p, backgroundMode: "separated" });
         return p;

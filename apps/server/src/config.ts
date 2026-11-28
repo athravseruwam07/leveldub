@@ -35,6 +35,14 @@ export const config = {
   maxUploadMb: num("MAX_UPLOAD_MB", 500),
   jobConcurrency: num("JOB_CONCURRENCY", 2),
   separation: str("SEPARATION", "auto") as "auto" | "demucs" | "off",
+  /** htdemucs (fast) or htdemucs_ft (cleaner separation, about 4x slower). */
+  demucsModel: str("DEMUCS_MODEL", "htdemucs"),
+  /**
+   * Clone each original speaker (ElevenLabs Instant Voice Cloning) so the
+   * Spanish is spoken in their own voice. Off by default: only enable for
+   * videos whose speakers you have the right to clone.
+   */
+  voiceCloning: str("VOICE_CLONING", "off") === "on",
   gemini: {
     apiKey: str("GEMINI_API_KEY"),
     model: str("GEMINI_MODEL", "gemini-4-hydrogen"),

@@ -104,6 +104,8 @@ export interface VoiceAssignment {
   voiceId: string;
   voiceName: string;
   gender: "female" | "male" | "unknown";
+  /** True when the voice is a clone of the original speaker. */
+  cloned?: boolean;
 }
 
 /** One adapted line inside a track. */

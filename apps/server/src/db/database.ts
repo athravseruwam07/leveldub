@@ -134,6 +134,16 @@ const MIGRATIONS: string[] = [
   CREATE INDEX learning_events_by_session ON learning_events(session_id, created_at);
   CREATE INDEX learning_events_by_segment ON learning_events(segment_id);
   `,
+  `
+  CREATE TABLE cloned_voices (
+    video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+    speaker TEXT NOT NULL,
+    voice_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_used_at TEXT NOT NULL,
+    PRIMARY KEY (video_id, speaker)
+  );
+  `,
 ];
 
 let db: DatabaseSync | null = null;

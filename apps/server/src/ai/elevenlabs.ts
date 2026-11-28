@@ -127,6 +127,8 @@ export async function synthesize(req: TtsRequest): Promise<string> {
         );
         return Buffer.from(await res.arrayBuffer());
       } catch (err) {
+        if (err instanceof HttpError && err.status === 401 && /voice_access_denied|requires verification/i.test(err.body))
+          throw new VoiceUnavailableError(req.voiceId, "Voice requires verification");
         mapError(err, "generate Spanish speech");
       }
     }),
@@ -143,6 +145,64 @@ export interface ElevenVoice {
 }
 
 let voicesCache: Promise<ElevenVoice[]> | null = null;
+
+export class VoiceLimitError extends Error {}
+
+/** A voice ElevenLabs won't speak with (e.g. a clone that needs verification). */
+export class VoiceUnavailableError extends Error {
+  constructor(
+    readonly voiceId: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * Instant Voice Cloning: create a voice from a clean speech sample.
+ * Only use for speakers you have the right to clone.
+ */
+export async function cloneVoice(opts: { name: string; sample: Buffer; description: string }): Promise<string> {
+  const form = new FormData();
+  form.set("name", opts.name.slice(0, 100));
+  form.set("description", opts.description.slice(0, 500));
+  form.set("remove_background_noise", "false"); // samples are already isolated voices
+  form.set("labels", JSON.stringify({ source: "leveldub" }));
+  form.append("files", new Blob([new Uint8Array(opts.sample)], { type: "audio/mpeg" }), "sample.mp3");
+  try {
+    const res = await fetchWithRetry(
+      `${config.elevenlabs.baseUrl}/v1/voices/add`,
+      { method: "POST", headers: headers(), body: form },
+      { label: "ElevenLabs voice clone", timeoutMs: 120_000, retries: 2 },
+    );
+    const json = (await res.json()) as { voice_id?: string; requires_verification?: boolean };
+    if (!json.voice_id) throw new Error("No voice_id in clone response");
+    voicesCache = null;
+    if (json.requires_verification) {
+      // Unusable without manual verification in the ElevenLabs app.
+      await deleteVoice(json.voice_id);
+      throw new VoiceUnavailableError(json.voice_id, "Cloned voice requires verification");
+    }
+    return json.voice_id;
+  } catch (err) {
+    if (err instanceof HttpError && /voice_limit_reached|maximum amount of custom voices/i.test(err.body))
+      throw new VoiceLimitError("Custom voice limit reached");
+    throw err;
+  }
+}
+
+export async function deleteVoice(voiceId: string): Promise<void> {
+  try {
+    await fetchWithRetry(
+      `${config.elevenlabs.baseUrl}/v1/voices/${encodeURIComponent(voiceId)}`,
+      { method: "DELETE", headers: headers() },
+      { label: "ElevenLabs voice delete", timeoutMs: 20_000, retries: 1 },
+    );
+  } catch (err) {
+    if (!(err instanceof HttpError && (err.status === 404 || err.status === 400))) throw err;
+  }
+  voicesCache = null;
+}
 
 /** Voices available to this account (premade + owned). Cached per process. */
 export function listVoices(): Promise<ElevenVoice[]> {

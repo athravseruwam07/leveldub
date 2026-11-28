@@ -20,10 +20,12 @@ import { renderClipSamples, synthesizeClip, type Clip } from "../pipeline/speech
 import { displayWindows, toVtt } from "../pipeline/subtitles.js";
 import { countSyllables } from "../pipeline/syllables.js";
 import { decideFit, planSlots, syllableBudget, type Slot } from "../pipeline/timing.js";
-import { castVoices, profileSpeakers } from "../pipeline/voices.js";
+import { castVoices, profileSpeakers, type SpeakerProfile } from "../pipeline/voices.js";
+import { forgetClone } from "../pipeline/cloning.js";
+import { VoiceUnavailableError } from "../ai/elevenlabs.js";
 import { ensureDir, paths } from "../storage/paths.js";
 import type { JobContext } from "./context.js";
-import { separationFor } from "./ingest.js";
+import { separationFor, vocalsPath } from "./ingest.js";
 
 interface LineState {
   seg: DialogueSegment;
@@ -44,7 +46,20 @@ export async function dub(ctx: JobContext, video: VideoRecord, language: Languag
 
   // ── Adapt language + cast voices (independent → parallel) ─────────────
   ctx.stage("adapting", `Rewriting ${segs.length} lines for ${level}`);
-  const voicesPromise = profileSpeakers({ segments: segs, audioFile: video.sttAudioPath!, workDir: ctx.tmpDir }).then(castVoices);
+  let profiles: SpeakerProfile[] = [];
+  const voicesPromise = profileSpeakers({ segments: segs, audioFile: video.sttAudioPath!, workDir: ctx.tmpDir }).then(async (p) => {
+    profiles = p;
+    if (!config.voiceCloning) return castVoices(profiles);
+    // Cloning needs the isolated voices from separation.
+    await separationFor(video);
+    return castVoices(profiles, {
+      videoId: video.id,
+      videoTitle: video.title,
+      segments: segs,
+      vocalsWav: vocalsPath(video.id),
+      workDir: ctx.tmpDir,
+    });
+  });
   const adapted = await adaptDialogue({
     videoTitle: video.title,
     segments: segs,
@@ -68,15 +83,35 @@ export async function dub(ctx: JobContext, video: VideoRecord, language: Languag
 
   // ── Generate speech ────────────────────────────────────────────────────
   ctx.stage("generating_speech", `0 of ${lines.length} lines voiced`);
-  const synthLine = (l: LineState, i: number) =>
-    synthesizeClip({
-      text: l.text,
-      voiceId: voices[l.seg.speaker]!.voiceId,
-      languageCode: language,
-      speed: cefr.ttsSpeed,
-      previousText: lines[i - 1]?.text,
-      nextText: lines[i + 1]?.text,
-    });
+  // If ElevenLabs refuses a cloned voice (e.g. it needs verification), switch
+  // that speaker to a stock voice once and carry on instead of failing.
+  let recast: Promise<void> | null = null;
+  const synthLine = async (l: LineState, i: number): Promise<Clip> => {
+    const voice = voices[l.seg.speaker]!;
+    try {
+      return await synthesizeClip({
+        text: l.text,
+        voiceId: voice.voiceId,
+        languageCode: language,
+        speed: cefr.ttsSpeed,
+        previousText: lines[i - 1]?.text,
+        nextText: lines[i + 1]?.text,
+      });
+    } catch (err) {
+      if (!(err instanceof VoiceUnavailableError) || !voice.cloned) throw err;
+      recast ??= (async () => {
+        ctx.log.warn("ElevenLabs refused a cloned voice; using stock voices instead", { speaker: l.seg.speaker });
+        const stock = await castVoices(profiles);
+        for (const [speaker, v] of Object.entries(voices)) {
+          if (!v.cloned) continue;
+          await forgetClone(video.id, v.voiceId);
+          voices[speaker] = stock[speaker]!;
+        }
+      })();
+      await recast;
+      return synthLine(l, i);
+    }
+  };
   let voiced = 0;
   await Promise.all(
     lines.map(async (l, i) => {

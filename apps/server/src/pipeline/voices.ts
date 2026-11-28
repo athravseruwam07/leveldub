@@ -11,6 +11,7 @@ import { listVoices, type ElevenVoice } from "../ai/elevenlabs.js";
 import { generateJson, geminiModel, inlineAudio, text } from "../ai/gemini.js";
 import { createLogger } from "../logger.js";
 import { ffmpeg } from "../media/ffmpeg.js";
+import { cloneSpeaker } from "./cloning.js";
 
 const logger = createLogger("voices");
 
@@ -160,8 +161,20 @@ function labelAge(v: ElevenVoice): AgeGroup {
   return "unknown";
 }
 
-/** Assign each speaker a distinct voice matching gender (and age when possible). */
-export async function castVoices(profiles: SpeakerProfile[]): Promise<Record<string, VoiceAssignment>> {
+/** Original-voice cloning inputs; when given, each speaker is cloned before falling back to stock voices. */
+export interface CloneOptions {
+  videoId: string;
+  videoTitle: string;
+  segments: DialogueSegment[];
+  vocalsWav: string;
+  workDir: string;
+}
+
+/**
+ * Assign each speaker a voice: a clone of their own voice when cloning is on
+ * and possible, otherwise a distinct stock voice matching gender (and age).
+ */
+export async function castVoices(profiles: SpeakerProfile[], clone?: CloneOptions): Promise<Record<string, VoiceAssignment>> {
   const available = await listVoices();
   const byId = new Map(available.map((v) => [v.voice_id, v]));
   const used = new Set<string>();
@@ -175,6 +188,22 @@ export async function castVoices(profiles: SpeakerProfile[]): Promise<Record<str
     if (twin) {
       result[p.speaker] = { ...twin, speaker: p.speaker };
       continue;
+    }
+    if (clone) {
+      // One person may be split across speaker IDs: clone from all their lines.
+      const ids = new Set([p.speaker, ...profiles.filter((x) => x.samePersonAs === p.speaker).map((x) => x.speaker)]);
+      const voiceId = await cloneSpeaker({
+        videoId: clone.videoId,
+        videoTitle: clone.videoTitle,
+        speaker: p.speaker,
+        lines: clone.segments.filter((s) => ids.has(s.speaker)),
+        vocalsWav: clone.vocalsWav,
+        workDir: clone.workDir,
+      });
+      if (voiceId) {
+        result[p.speaker] = { speaker: p.speaker, voiceId, voiceName: "Original voice", gender: p.gender, cloned: true };
+        continue;
+      }
     }
     const gender: Exclude<Gender, "unknown"> =
       p.gender === "unknown" ? (alternate = alternate === "female" ? "male" : "female") : p.gender;

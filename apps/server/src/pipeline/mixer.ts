@@ -52,7 +52,16 @@ export async function buildDuckedBackground(
   await writeWav(output, samples, SAMPLE_RATE);
 }
 
-/** Final mix: background ducks under the dub (sidechain), limiter, AAC. */
+/**
+ * Final mix: background + dub speech, summed at unity gain, AAC.
+ *
+ * The background is NOT turned down under the dub. With separated audio the
+ * English voices are already gone, so ducking would only dip the music and
+ * effects every time someone speaks. (The ducked fallback background has its
+ * own envelope, applied before mixing, because there the English is still
+ * present.) A fast limiter only catches brief peaks where speech and music
+ * coincide; its short release keeps it from pumping the music.
+ */
 export async function mixTrack(opts: {
   backgroundWav: string;
   speechWav: string;
@@ -61,10 +70,9 @@ export async function mixTrack(opts: {
   onProgress?: (p: number) => void;
 }): Promise<void> {
   const graph = [
-    "[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,asplit=2[sp][sc]",
-    "[0:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,volume=0.9[bg]",
-    "[bg][sc]sidechaincompress=threshold=0.03:ratio=3:attack=20:release=400[bgd]",
-    "[bgd][sp]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.95:level=disabled[out]",
+    "[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[sp]",
+    "[0:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[bg]",
+    "[bg][sp]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.98:attack=1:release=30:level=disabled[out]",
   ].join(";");
   await ffmpeg(
     [

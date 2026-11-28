@@ -8,7 +8,8 @@
     "start": "NODE_ENV=production NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx src/index.ts",
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run",
-    "verify-sync": "NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx scripts/verify-sync.ts"
+    "verify-sync": "NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx scripts/verify-sync.ts",
+    "remix": "NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx scripts/remix.ts"
   },
   "dependencies": {
     "@fastify/multipart": "^10.1.0",

@@ -25,8 +25,14 @@ export function separationAvailable(): Promise<boolean> {
  * non-voice stem (music, effects, ambience) as the dub's background.
  * Returns the background path, or null if separation isn't possible.
  */
-export async function separateBackground(masterWav: string, outputWav: string, workDir: string): Promise<string | null> {
-  if (existsSync(outputWav)) return outputWav;
+export async function separateBackground(
+  masterWav: string,
+  outputWav: string,
+  workDir: string,
+  /** Also keep the isolated voices (used to clone speakers). */
+  vocalsWav?: string,
+): Promise<string | null> {
+  if (existsSync(outputWav) && (!vocalsWav || existsSync(vocalsWav))) return outputWav;
   if (!(await separationAvailable())) return null;
   const started = Date.now();
   const device = process.platform === "darwin" && process.arch === "arm64" ? "mps" : "cpu";
@@ -35,7 +41,7 @@ export async function separateBackground(masterWav: string, outputWav: string, w
       "--two-stems",
       "vocals",
       "-n",
-      "htdemucs",
+      config.demucsModel,
       "-d",
       dev,
       "--segment",
@@ -51,13 +57,15 @@ export async function separateBackground(masterWav: string, outputWav: string, w
     logger.warn("Demucs failed on GPU, retrying on CPU", { stderr: r.stderr.slice(-300) });
     r = await attempt("cpu");
   }
-  const stem = path.join(workDir, "htdemucs", "no_vocals.wav");
+  const stem = path.join(workDir, config.demucsModel, "no_vocals.wav");
   if (r.code !== 0 || !existsSync(stem)) {
     logger.error("Demucs separation failed; falling back to ducking", { stderr: r.stderr.slice(-500) });
     return null;
   }
   await rename(stem, outputWav);
-  await rm(path.join(workDir, "htdemucs"), { recursive: true, force: true });
+  const voices = path.join(workDir, config.demucsModel, "vocals.wav");
+  if (vocalsWav && existsSync(voices)) await rename(voices, vocalsWav);
+  await rm(path.join(workDir, config.demucsModel), { recursive: true, force: true });
   logger.info("Separated background audio", { seconds: ((Date.now() - started) / 1000).toFixed(1) });
   return outputWav;
 }

@@ -12,6 +12,7 @@
     "start": "pnpm build && pnpm --filter @leveldub/server start",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm --filter @leveldub/server test",
-    "verify-sync": "pnpm --filter @leveldub/server verify-sync"
+    "verify-sync": "pnpm --filter @leveldub/server verify-sync",
+    "remix": "pnpm --filter @leveldub/server remix"
   }
 }
